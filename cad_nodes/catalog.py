@@ -2449,6 +2449,33 @@ register(NodeDef("Pin", "mechanism", "Pin",
                 "with the Joints. When a pin cannot close (a dead point, a link too "
                 "short, a driver past the linkage's range) the report says where."))
 
+register(NodeDef("Contact", "mechanism", "Contact",
+    aliases=["contatto", "clearance", "gioco", "gap", "interferenza attesa",
+             "expected contact", "ignore pair", "ignora coppia", "contact set",
+             "collision rule", "regola collisione", "boccola", "bush"],
+    inputs=[Socket("a", WIRE_DATA), Socket("b", WIRE_DATA)],
+    params=[_choice("mode", "expected", ["expected", "ignore", "clearance"],
+                    label="mode"),
+            _f("gap", 0.3, 0.0, 20.0, step=0.05, label="clearance ≥ mm",
+               soft_max=2)],
+    outputs=_data("contact"),
+    code_template={"algebra": "_contact({a}, {b}, {mode}, {gap}, {node_id!r}, "
+                              "{joint_name})"},
+    description="A RULE for one pair of bodies in the Mechanism's collision "
+                "check — wire it into the Mechanism like a Pin, with the two "
+                "Joints in `a` and `b`. `expected`: they are MEANT to touch (a pin "
+                "in its bush, a detent that presses on purpose): the overlap is "
+                "listed as an expected contact and never counted as a collision — "
+                "and if they NEVER touch, the report says that too. `ignore`: the "
+                "pair is not checked at all. `clearance`: they must stay at least "
+                "`gap` mm apart over the WHOLE motion (a print-in-place hinge: 0.3 "
+                "all the way round); any overlap or any frame under the gap fails, "
+                "the rest pose included, and the report gives the minimum gap and "
+                "when. Pairs with no rule keep the default: collisions caused by "
+                "the motion are counted, what already overlaps in the rest pose is "
+                "listed apart, and a pair that comes within 1 mm is reported as its "
+                "closest approach."))
+
 register(NodeDef("Mechanism", "mechanism", "Mechanism",
     aliases=["meccanismo", "cinematismo", "kinematics", "cinematica",
              "gear train", "treno di ingranaggi", "gearbox", "cambio",

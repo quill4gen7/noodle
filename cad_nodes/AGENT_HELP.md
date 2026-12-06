@@ -624,15 +624,29 @@ Nodes, category `mechanism`:
   reversal). `SpurGear`s on different Joints find their mesh from geometry.
 - `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
   slider-crank); the free bodies are solved every frame.
-- `Mechanism(joints…, t)` — wire every Joint (and Pin) in; the parents,
+- `Contact(a, b, mode)` — a RULE for one pair in the collision check, wired
+  into the Mechanism like a Pin: `expected` (meant to touch: a pin in its bush,
+  a detent pressing on purpose — listed, never counted; "NEVER touches" if it
+  does not), `ignore`, `clearance` + `gap` mm (must stay ≥ gap over the WHOLE
+  motion, start included: the print-in-place 0.3 mm). Declare these before you
+  read the report, or the report is noise.
+- `Mechanism(joints…, t)` — wire every Joint, Pin and Contact in; the parents,
   sources and followed joints join by themselves. `result` = the bodies posed
   at `t` (a Scene: the editor scrubs it at 60 fps, /view plays it with ▶);
   `report` → a Panel/Display; `clash` = the overlap at `t` as a mesh.
 
-Read the `report`: drivers, `coupling:` lines, angles and slides at t,
-`collisions while moving` per body pair (interval, frames, peak mm³), pairs
-already overlapping in the REST pose listed apart (designed contact — a pin in
-its bush — or a CAD clash to fix), `LIMIT` (a driver/coupling held at its stop),
+Read the `report`: drivers, `coupling:` lines, angles and slides at t, then
+the collision check over `check` sampled frames:
+`FIRST contact at t=… — <every joint's angle/slide>` (bisected between frames:
+the real angle where it starts, e.g. "how far can the lid open"), then the
+first sampled frame inside with its volume, `~depth` (2V/A of the overlap —
+the penetration of a thin overlap) and the overlap's centroid `at (x, y, z)`;
+`collisions while moving` per pair (interval, frames, peak mm³, depth, where);
+`CLEARANCE A × B ≥ g: FAIL — min … at t=…` / `clearance … ok, min …`;
+`expected contact …`; `ignored: …`; `closest approach (within 1 mm, not
+touching)` for undeclared pairs that come close; pairs already overlapping at
+the START (t=0) listed apart (designed contact or a CAD clash — declare it).
+`LIMIT` (a driver/coupling held at its stop),
 `PAST LIMIT` (a value carried through gears/pins beyond its stop: limit the
 driver), `CONFLICT` (two couplings disagree, a locked loop, a gear trying to
 turn a prismatic), `LOOP OPEN` (a pin that cannot close: a dead point).

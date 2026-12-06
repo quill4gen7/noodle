@@ -603,3 +603,42 @@ def test_the_coupling_node_is_registered_and_wires_into_a_joint():
     assert "direction" in [s.name for s in j.inputs]
     kinds = next(p for p in j.params if p.name == "kind").options
     assert kinds == ["free", "revolute", "prismatic", "screw", "fixed"]
+
+
+# --- phase 3: contact rules (pure part; the measuring is test_mechanism_collide)
+def test_contact_rules_are_checked_when_built():
+    a = joint([_Shape()], "a", _axis="z", _pivot=(0, 0, 0))
+    b = joint([_Shape()], "b", _axis="z", _pivot=(5, 0, 0))
+    c = NS["_contact"]
+    assert c(a, b, "clearance", 0.3)["gap"] == 0.3
+    with pytest.raises(ValueError, match="same Joint"):
+        c(a, a, "expected", 0)
+    with pytest.raises(ValueError, match="gap > 0"):
+        c(a, b, "clearance", 0)
+    with pytest.raises(ValueError, match="use expected, ignore or clearance"):
+        c(a, b, "touch", 0)
+    with pytest.raises(ValueError, match="takes a Joint"):
+        c(a, None, "ignore", 0)
+
+
+def test_a_contact_wired_in_brings_its_joints_and_is_listed():
+    a = joint([_Shape()], "a", _axis="z", _pivot=(0, 0, 0), _turn=turns("0:0, 1:90"))
+    b = joint([_Shape()], "b", _axis="z", _pivot=(5, 0, 0))
+    out = solve([NS["_contact"](a, b, "expected", 0)])
+    assert out["trace"]["names"] == ["a", "b"]
+
+
+def test_man_stats_volume_area_centroid_and_thin_slab_depth():
+    import numpy as _np
+    # a 10 x 10 x 0.5 slab: depth 2V/A must come out near its thickness
+    xs, ys, zs = (2, 12), (-5, 5), (1, 1.5)
+    V = _np.array([[x, y, z] for x in xs for y in ys for z in zs], dtype=float)
+    F = [(0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3), (0, 1, 3), (0, 3, 2),
+         (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6)]
+    m = SimpleNamespace(to_mesh=lambda: SimpleNamespace(vert_properties=V,
+                                                       tri_verts=_np.array(F)))
+    vol, area, cen = NS["_man_stats"](m)
+    assert vol == pytest.approx(50.0)
+    assert area == pytest.approx(2 * 100 + 4 * 5)
+    assert list(cen) == pytest.approx([7.0, 0.0, 1.25])
+    assert 2 * vol / area == pytest.approx(0.5, rel=0.1)

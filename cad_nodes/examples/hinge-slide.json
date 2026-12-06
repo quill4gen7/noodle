@@ -59,7 +59,7 @@
    },
    "position": [
     954.8,
-    321.60164835164846
+    321.00873505050714
    ],
    "parent": null,
    "color": "#8a8f98",
@@ -75,7 +75,7 @@
    },
    "position": [
     954.8,
-    778.6016483516485
+    778.0087350505072
    ],
    "parent": null,
    "color": "#d9a441",
@@ -165,7 +165,7 @@
    },
    "position": [
     1254.8,
-    551.0574470172685
+    473.6254802083365
    ],
    "parent": null,
    "title": "Telaio"
@@ -179,7 +179,7 @@
    },
    "position": [
     954.8,
-    1235.6016483516485
+    1235.0087350505073
    ],
    "parent": null,
    "title": "Cerniera"
@@ -193,7 +193,7 @@
    },
    "position": [
     1254.8,
-    1188.0574470172685
+    1233.8076103714275
    ],
    "parent": null,
    "title": "Scorrimento = 4,7·sin θ"
@@ -207,7 +207,7 @@
    },
    "position": [
     1554.8,
-    1111.6893116449878
+    1139.092331397132
    ],
    "parent": null,
    "title": "Metà mobile"
@@ -220,8 +220,8 @@
     "check": 90
    },
    "position": [
-    1854.8,
-    976.5913352909845
+    2213.6,
+    912.6722586192944
    ],
    "parent": null,
    "preview": true,
@@ -232,8 +232,8 @@
    "type": "Display",
    "params": {},
    "position": [
-    2154.8,
-    1109.5913352909845
+    2513.6,
+    1045.6722586192946
    ],
    "parent": null,
    "title": "Report"
@@ -242,14 +242,42 @@
    "id": "note",
    "type": "Note",
    "params": {
-    "text": "Cerniera con scorrimento accoppiato (PLAN_MECHANISM.md, Fase 2)\n\nLa metà mobile gira attorno alla cerniera e INSIEME scorre lungo il proprio asse lungo di 4,7·sin θ: fuori a 90°, di nuovo dentro a 180°. Nessun perno fittizio: la Cerniera (revolute) è il padre, la Metà mobile (prismatic, direction = il suo asse lungo) è il figlio, e il Coupling dice che il suo scorrimento è una funzione dell'angolo della cerniera. Trascina Tempo."
+    "text": "Cerniera con scorrimento accoppiato (PLAN_MECHANISM.md, Fase 2)\n\nLa metà mobile gira attorno alla cerniera e INSIEME scorre lungo il proprio asse lungo di 4,7·sin θ: fuori a 90°, di nuovo dentro a 180°. Nessun perno fittizio: la Cerniera (revolute) è il padre, la Metà mobile (prismatic, direction = il suo asse lungo) è il figlio, e il Coupling dice che il suo scorrimento è una funzione dell'angolo della cerniera. Trascina Tempo.\n\nI due Contact sono regole di gioco: il barilotto deve restare ad almeno 0,5 mm da tutte e due le metà per tutta la corsa (il report dà il minimo e quando)."
    },
    "position": [
     470.0,
-    3275.37012987013
+    2513.0
    ],
    "parent": null,
    "title": "Leggimi"
+  },
+  {
+   "id": "gap_barrel",
+   "type": "Contact",
+   "params": {
+    "mode": "clearance",
+    "gap": 0.5
+   },
+   "position": [
+    1880.0,
+    1131.303116555458
+   ],
+   "parent": null,
+   "title": "Barilotto ↔ metà mobile ≥ 0,5"
+  },
+  {
+   "id": "gap_frame",
+   "type": "Contact",
+   "params": {
+    "mode": "clearance",
+    "gap": 0.5
+   },
+   "position": [
+    1554.8,
+    890.0923313971319
+   ],
+   "parent": null,
+   "title": "Barilotto ↔ metà fissa ≥ 0,5"
   }
  ],
  "connections": [
@@ -385,6 +413,48 @@
    "from_socket": "report",
    "to_node": "rep",
    "to_socket": "value"
+  },
+  {
+   "id": "l20",
+   "from_node": "j_hinge",
+   "from_socket": "joint",
+   "to_node": "gap_barrel",
+   "to_socket": "a"
+  },
+  {
+   "id": "l21",
+   "from_node": "j_half",
+   "from_socket": "joint",
+   "to_node": "gap_barrel",
+   "to_socket": "b"
+  },
+  {
+   "id": "l22",
+   "from_node": "j_hinge",
+   "from_socket": "joint",
+   "to_node": "gap_frame",
+   "to_socket": "a"
+  },
+  {
+   "id": "l23",
+   "from_node": "j_frame",
+   "from_socket": "joint",
+   "to_node": "gap_frame",
+   "to_socket": "b"
+  },
+  {
+   "id": "l24",
+   "from_node": "gap_barrel",
+   "from_socket": "contact",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l25",
+   "from_node": "gap_frame",
+   "from_socket": "contact",
+   "to_node": "mech",
+   "to_socket": "joints"
   }
  ]
 }

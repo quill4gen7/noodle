@@ -3174,6 +3174,49 @@ def _pin(_a, _b=None, _at=None, _id=None):
             "at": [float(p.X), float(p.Y), float(p.Z)]}
 
 
+def _contact(_a, _b, _mode="expected", _gap=0.3, _id=None, _name=None):
+    \"\"\"A RULE for one pair of bodies in a Mechanism's collision check, wired in
+    like a Pin. `expected`: they are MEANT to touch (a pin in its bush, a TPU
+    detent that presses on purpose) — their overlap is listed, never counted.
+    `ignore`: not checked at all. `clearance`: they must stay at least `_gap` mm
+    apart over the whole motion — any overlap AND any gap under it fails, rest
+    pose included (a declared clearance is a requirement, not a baseline).\"\"\"
+    name = str(_name or _id or "contact")
+    for j, w in ((_a, "a"), (_b, "b")):
+        if not (isinstance(j, dict) and j.get("_noodle_joint")):
+            raise ValueError("%s: `%s` takes a Joint" % (name, w))
+    if (_a.get("id") or id(_a)) == (_b.get("id") or id(_b)):
+        raise ValueError("%s: a and b are the same Joint" % name)
+    mode = str(_mode or "expected").lower()
+    if mode not in ("expected", "ignore", "clearance"):
+        raise ValueError("%s: mode %r — use expected, ignore or clearance" % (name, mode))
+    gap = float(_gap or 0.0)
+    if mode == "clearance" and gap <= 0:
+        raise ValueError("%s: a clearance needs a gap > 0 mm" % name)
+    return {"_noodle_contact": True, "id": _id, "name": name, "a": _a, "b": _b,
+            "mode": mode, "gap": gap}
+
+
+def _man_stats(_x):
+    \"\"\"(volume, area, centroid) of a manifold, in numpy — the overlap of two
+    bodies. Its mean thickness 2V/A is the penetration DEPTH of a thin overlap
+    (a slab of area S and depth d has V = S·d and A ≈ 2S).\"\"\"
+    import numpy as _np
+    msh = _x.to_mesh()
+    V = _np.asarray(msh.vert_properties[:, :3], dtype=float)
+    F = _np.asarray(msh.tri_verts, dtype=int)
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    cr = _np.cross(b - a, c - a)
+    area = 0.5 * float(_np.linalg.norm(cr, axis=1).sum())
+    vol6 = _np.einsum("ij,ij->i", a, _np.cross(b, c))
+    vol = float(vol6.sum()) / 6.0
+    if abs(vol) < 1e-15:
+        cen = V.mean(axis=0) if len(V) else _np.zeros(3)
+    else:
+        cen = ((a + b + c) * vol6[:, None]).sum(axis=0) / (4.0 * vol6.sum())
+    return abs(vol), area, cen
+
+
 def _law_env():
     \"\"\"The closed vocabulary of a Coupling law. `sin…` take RADIANS like
     Python; `sind…` take DEGREES — a joint's turn arrives in degrees, and
@@ -3326,7 +3369,7 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         if isinstance(x, (list, tuple)):
             return [y for v in x for y in flat(v)]
         return [x]
-    J, PINS, seen = [], [], set()
+    J, PINS, RULES, seen = [], [], [], set()
     stack = flat(_joints)
     while stack:              # followed joints, parents and pinned bodies join
         j = stack.pop(0)
@@ -3336,8 +3379,14 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 PINS.append(j)
                 stack += [x for x in (j["a"], j["b"]) if x is not None]
             continue
+        if isinstance(j, dict) and j.get("_noodle_contact"):
+            if id(j) not in seen:
+                seen.add(id(j))
+                RULES.append(j)
+                stack += [j["a"], j["b"]]
+            continue
         if not (isinstance(j, dict) and j.get("_noodle_joint")):
-            raise ValueError("Mechanism takes Joint and Pin nodes (got %s)"
+            raise ValueError("Mechanism takes Joint, Pin and Contact nodes (got %s)"
                              % type(j).__name__)
         key = j.get("id") or id(j)
         if key in seen:
@@ -3787,6 +3836,13 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     clash_mesh = None
     n_chk = int(_check or 0)
     hits, skipped, sample, rest = {}, [], [], {}
+    gaps, peaks, first, gap_min = {}, {}, None, {}
+    WIN = 1.0                      # mm: an undeclared pair's "closest approach"
+    RULE = {}                      # (a, b) sorted -> the Contact declared on it
+    for r_ in RULES:
+        a_, b_ = sorted((ix(r_["a"]), ix(r_["b"])))
+        RULE[(a_, b_)] = r_
+    counted, cl_fail = {}, {}
     if n_chk > 0 and nb > 1:
         mf = _mf()
         MAN = [None] * nb
@@ -3808,10 +3864,38 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
 
         def M34(PO, k):
             return _np.hstack([PO[k][0], PO[k][1][:, None]])
+
+        def vals_at(tau):
+            # joint values BETWEEN baked frames, linearly: they are continuous,
+            # and a frame step is small — enough to bisect a contact to 1e-6 s
+            import bisect as _bs
+            i = min(max(_bs.bisect_right(times, tau) - 1, 0), len(times) - 2)
+            u = (tau - times[i]) / max(times[i + 1] - times[i], 1e-15)
+            (t0_, s0_), (t1_, s1_) = rec[times[i]], rec[times[i + 1]]
+            return ([x0 + (x1 - x0) * u for x0, x1 in zip(t0_, t1_)],
+                    [x0 + (x1 - x0) * u for x0, x1 in zip(s0_, s1_)])
+
+        def pair_at(a, b, tau):
+            PO = poses(*vals_at(tau))
+            return MAN[a].transform(M34(PO, a)), MAN[b].transform(M34(PO, b))
+
+        def touching(a, b, tau):
+            ma, mb = pair_at(a, b, tau)
+            return (ma ^ mb).volume() > 1e-6
+
+        def gap_at(a, b, tau, win):
+            ma, mb = pair_at(a, b, tau)
+            return float(ma.min_gap(mb, win))
         pairs_chk = []
         for a in range(nb):
             for b in range(a + 1, nb):
                 if MAN[a] is None or MAN[b] is None:
+                    continue
+                rule = RULE.get((a, b))
+                if rule is not None and rule["mode"] == "ignore":
+                    continue
+                if rule is not None and rule["mode"] == "clearance":
+                    pairs_chk.append((a, b))      # a requirement: even if static
                     continue
                 if J[a]["kind"] == "fixed" and J[b]["kind"] == "fixed":
                     continue
@@ -3831,25 +3915,132 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         # baseline: what already overlaps there is a designed contact (a horn on
         # its spline, a hub in its bearing) or a CAD clash to fix, but it is not
         # something the MOTION does. Measured on creepyfinger: 138 mm³ of horn in
-        # the servo envelope at every angle, which drowned the report.
-        PO0 = poses([0.0] * nb, [0.0] * nb)
+        # the servo envelope at every angle, which drowned the report. A pair
+        # with a declared Contact rule does not need the guess.
+        # The baseline is the FIRST FRAME, not "every angle 0": frame 0 is the
+        # assembly as it starts, gears already turned into phase. At all-zero
+        # angles the gearbox's wheels interpenetrate by 149 mm³ (they are
+        # modelled tooth-on-tooth), which filed the real clash of the 2nd-gear
+        # engagement (14.6 mm³) under "already overlapping" — hidden.
+        PO0 = POS[times[0]]
         rest = {}
         for a, b in pairs_chk:
+            if (a, b) in RULE:
+                continue
             x = MAN[a].transform(M34(PO0, a)) ^ MAN[b].transform(M34(PO0, b))
             rest[(a, b)] = 0.0 if x.is_empty() else float(x.volume())
         for tau in sample:
             PO = POS[tau]
             for a, b in pairs_chk:
+                rule = RULE.get((a, b))
+                win = max(WIN, 3.0 * rule["gap"]) if rule and rule["mode"] == "clearance" else WIN
                 ma = MAN[a].transform(M34(PO, a))
                 mb = MAN[b].transform(M34(PO, b))
                 ba, bb = ma.bounding_box(), mb.bounding_box()
-                if any(ba[i] > bb[i + 3] or bb[i] > ba[i + 3] for i in range(3)):
-                    continue
-                v = (ma ^ mb).volume()
+                sep = max(max(ba[i] - bb[i + 3], bb[i] - ba[i + 3]) for i in range(3))
+                if sep > win:
+                    continue                       # farther apart than we care
+                v = 0.0
+                if sep <= 0.0:
+                    v = (ma ^ mb).volume()
                 if v > 1e-3:
                     hits.setdefault((a, b), []).append((tau, v))
+                    continue
+                if rule is not None and rule["mode"] == "expected":
+                    continue
+                g = float(ma.min_gap(mb, win))
+                if g < win - 1e-9:
+                    gaps.setdefault((a, b), []).append((tau, g))
+        # what counts: undeclared pairs that collide only because of the motion,
+        # and every overlap of a declared clearance; expected contacts never
+        for ab, hs in hits.items():
+            rule = RULE.get(ab)
+            if rule is None and rest.get(ab, 0.0) <= 1e-3:
+                counted[ab] = hs
+            elif rule is not None and rule["mode"] == "clearance":
+                counted[ab] = hs
+        for ab, rule in RULE.items():
+            if rule["mode"] != "clearance" or ab not in pairs_chk:
+                continue
+            under = [h for h in gaps.get(ab, []) if h[1] < rule["gap"] - 1e-9]
+            if under or ab in hits:
+                cl_fail[ab] = under
+        # the minimum of each gap curve, refined between its neighbouring
+        # samples (golden section on interpolated poses) and kept in the curve
+        gap_min = {}
+        for ab, gs in gaps.items():
+            rule = RULE.get(ab)
+            win = max(WIN, 3.0 * rule["gap"]) if rule and rule["mode"] == "clearance" else WIN
+            tau_m, g_m = min(gs, key=lambda h: h[1])
+            k_ = sample.index(tau_m)
+            lo_, hi_ = sample[max(k_ - 1, 0)], sample[min(k_ + 1, len(sample) - 1)]
+            gr = 0.5 * (5 ** 0.5 - 1)
+            c_ = hi_ - gr * (hi_ - lo_)
+            d_ = lo_ + gr * (hi_ - lo_)
+            fc, fd = gap_at(ab[0], ab[1], c_, win), gap_at(ab[0], ab[1], d_, win)
+            for _ in range(30):
+                if fc < fd:
+                    hi_, d_, fd = d_, c_, fc
+                    c_ = hi_ - gr * (hi_ - lo_)
+                    fc = gap_at(ab[0], ab[1], c_, win)
+                else:
+                    lo_, c_, fc = c_, d_, fd
+                    d_ = lo_ + gr * (hi_ - lo_)
+                    fd = gap_at(ab[0], ab[1], d_, win)
+            tb, gb = (c_, fc) if fc < fd else (d_, fd)
+            gap_min[ab] = (tb, gb) if gb < g_m else (tau_m, g_m)
+        for ab, rule in RULE.items():       # a refined minimum can fail a rule
+            if (rule["mode"] == "clearance" and ab in gap_min
+                    and gap_min[ab][1] < rule["gap"] - 1e-9 and ab not in cl_fail):
+                cl_fail[ab] = [gap_min[ab]]
+        # the worst frame of every colliding pair: how deep, and WHERE
+        for ab, hs in hits.items():
+            a, b = ab
+            pk = max(hs, key=lambda h: h[1])
+            PO = POS[pk[0]]
+            x = MAN[a].transform(M34(PO, a)) ^ MAN[b].transform(M34(PO, b))
+            if x.is_empty():
+                continue
+            vol, area, cen = _man_stats(x)
+            peaks[ab] = {"t": pk[0] / Ttot, "seconds": pk[0], "volume": vol,
+                         "depth": (2.0 * vol / area) if area > 1e-12 else 0.0,
+                         "point": [float(c_) for c_ in cen]}
+        if counted:
+            ab0 = min(counted, key=lambda ab: (counted[ab][0][0], ab))
+            tau0, v0 = counted[ab0][0]
+            PO = POS[tau0]
+            x = MAN[ab0[0]].transform(M34(PO, ab0[0])) ^ MAN[ab0[1]].transform(M34(PO, ab0[1]))
+            vol, area, cen = _man_stats(x)
+            th0, s0 = rec[tau0]
+            # where it REALLY begins: bisect between the last clear sampled frame
+            # and the first colliding one (a frame step is 2° at 60 fps of a
+            # 120°/s turn — too coarse for "how far can it open")
+            k0 = sample.index(tau0)
+            tc = tau0
+            if k0 > 0:
+                lo_, hi_ = sample[k0 - 1], tau0
+                for _ in range(40):
+                    mid_ = 0.5 * (lo_ + hi_)
+                    if touching(ab0[0], ab0[1], mid_):
+                        hi_ = mid_
+                    else:
+                        lo_ = mid_
+                tc = hi_
+            thc, sc = vals_at(tc)
+            first = {"pair": [J[ab0[0]]["name"], J[ab0[1]]["name"]], "t": tau0 / Ttot,
+                     "contact_t": tc / Ttot, "contact_seconds": tc,
+                     "contact_joints": {J[k]["name"]: {"turn": math.degrees(thc[k]),
+                                                      "slide": sc[k]}
+                                        for k in range(nb) if J[k]["kind"] != "fixed"},
+                     "seconds": tau0, "volume": vol,
+                     "depth": (2.0 * vol / area) if area > 1e-12 else 0.0,
+                     "point": [float(c_) for c_ in cen],
+                     "joints": {J[k]["name"]: {"turn": math.degrees(th0[k]), "slide": s0[k]}
+                                for k in range(nb) if J[k]["kind"] != "fixed"}}
         acc = []
         for a, b in pairs_chk:
+            if RULE.get((a, b), {}).get("mode") == "expected":
+                continue
             x = MAN[a].transform(M34(PO_b, a)) ^ MAN[b].transform(M34(PO_b, b))
             if not x.is_empty() and x.volume() > 1e-3:
                 acc.append(x)
@@ -3923,20 +4114,82 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                      % (len(misses), misses[0][0] / Ttot, misses[-1][0] / Ttot,
                         worst[1], worst[0] / Ttot))
     if n_chk > 0:
-        moving_hits = {ab: hs for ab, hs in hits.items() if rest.get(ab, 0.0) <= 1e-3}
+        moving_hits = counted
         at_rest = {ab: v for ab, v in rest.items() if v > 1e-3}
+
+        def pt(p):
+            return "(%.2f, %.2f, %.2f)" % tuple(p)
+
+        def where(ab):
+            pk = peaks.get(ab)
+            if not pk:
+                return ""
+            return ", ~%.3f mm deep at %s" % (pk["depth"], pt(pk["point"]))
+        if first:
+            js = ", ".join("%s %s" % (n_, ("%.1f°" % v_["turn"]) +
+                                      ("" if abs(v_["slide"]) < 1e-9 else " / %.2f mm" % v_["slide"]))
+                           for n_, v_ in first["joints"].items())
+            jc = ", ".join("%s %s" % (n_, ("%.2f°" % v_["turn"]) +
+                                      ("" if abs(v_["slide"]) < 1e-9 else " / %.3f mm" % v_["slide"]))
+                           for n_, v_ in first["contact_joints"].items())
+            lines.append("FIRST contact at t=%.4f (%.3f s): %s × %s — %s"
+                         % (first["contact_t"], first["contact_seconds"], first["pair"][0],
+                            first["pair"][1], jc))
+            lines.append("  first checked frame inside: t=%.3f, %.3f mm³, ~%.3f mm deep "
+                         "at %s — %s" % (first["t"], first["volume"], first["depth"],
+                                         pt(first["point"]), js))
         if moving_hits:
             lines.append("collisions while moving (%d frames checked):" % len(sample))
             for (a, b), hs in sorted(moving_hits.items()):
                 pk = max(hs, key=lambda h: h[1])
-                lines.append("  %s × %s  t %.3f–%.3f, %d frames, peak %.2f mm³ at t=%.3f"
+                lines.append("  %s × %s  t %.3f–%.3f, %d frames, peak %.2f mm³ at t=%.3f%s"
                              % (nm(a), nm(b), hs[0][0] / Ttot, hs[-1][0] / Ttot,
-                                len(hs), pk[1], pk[0] / Ttot))
+                                len(hs), pk[1], pk[0] / Ttot, where((a, b))))
         elif nb > 1:
             lines.append("collisions while moving: none in %d frames" % len(sample))
+        for ab, rule in sorted(RULE.items()):
+            a, b = ab
+            if rule["mode"] == "ignore":
+                lines.append("ignored: %s × %s (%s)" % (nm(a), nm(b), rule["name"]))
+            elif rule["mode"] == "expected":
+                hs = hits.get(ab, [])
+                if hs:
+                    lines.append("expected contact %s × %s: touching %d of %d frames, up to "
+                                 "%.2f mm³%s" % (nm(a), nm(b), len(hs), len(sample),
+                                                 max(h[1] for h in hs), where(ab)))
+                else:
+                    lines.append("expected contact %s × %s: NEVER touches — check the "
+                                 "declaration or the geometry" % (nm(a), nm(b)))
+            else:
+                g_min = gap_min.get(ab)
+                if ab in hits:
+                    hs = hits[ab]
+                    lines.append("CLEARANCE %s × %s ≥ %.2f mm: FAIL — they OVERLAP %d frames "
+                                 "(t %.3f–%.3f), peak %.2f mm³%s"
+                                 % (nm(a), nm(b), rule["gap"], len(hs), hs[0][0] / Ttot,
+                                    hs[-1][0] / Ttot, max(h[1] for h in hs), where(ab)))
+                elif ab in cl_fail:
+                    un = cl_fail[ab]
+                    lines.append("CLEARANCE %s × %s ≥ %.2f mm: FAIL — min %.3f mm at t=%.3f, "
+                                 "under it %d of %d frames (t %.3f–%.3f)"
+                                 % (nm(a), nm(b), rule["gap"], g_min[1], g_min[0] / Ttot,
+                                    len(un), len(sample), un[0][0] / Ttot, un[-1][0] / Ttot))
+                elif g_min:
+                    lines.append("clearance %s × %s ≥ %.2f mm: ok, min %.3f mm at t=%.3f"
+                                 % (nm(a), nm(b), rule["gap"], g_min[1], g_min[0] / Ttot))
+                else:
+                    lines.append("clearance %s × %s ≥ %.2f mm: ok, never closer than %.2f mm"
+                                 % (nm(a), nm(b), rule["gap"], max(WIN, 3.0 * rule["gap"])))
+        close = [(ab, gap_min[ab]) for ab in gaps
+                 if ab not in RULE and ab not in hits and ab in gap_min]
+        if close:
+            lines.append("closest approach (within %.1f mm, not touching):" % WIN)
+            for (a, b), (tau, g) in sorted(close, key=lambda c_: c_[1][1]):
+                lines.append("  %s × %s  %.3f mm at t=%.3f" % (nm(a), nm(b), g, tau / Ttot))
         if at_rest:
-            lines.append("already overlapping in the REST pose (designed contact, or a "
-                         "CAD clash to fix — not caused by the motion):")
+            lines.append("already overlapping at the START (t=0: designed contact, or a "
+                         "CAD clash to fix — not caused by the motion; declare it with a "
+                         "Contact):")
             for (a, b), v in sorted(at_rest.items()):
                 hs = hits.get((a, b), [])
                 vs = [h[1] for h in hs] or [0.0]
@@ -3958,6 +4211,14 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
              "slide": [[rec[tau][1][k] for tau in times] for k in range(nb)],
              "events": events, "conflicts": sorted(conflicts), "open": misses,
              "collisions": {"%s|%s" % (nm(a), nm(b)): hs for (a, b), hs in hits.items()},
+             "first": first,
+             "gaps": {"%s|%s" % (nm(a), nm(b)): gs for (a, b), gs in gaps.items()},
+             "gap_min": {"%s|%s" % (nm(a), nm(b)): g for (a, b), g in gap_min.items()},
+             "peaks": {"%s|%s" % (nm(a), nm(b)): pk for (a, b), pk in peaks.items()},
+             "counted": sorted("%s|%s" % (nm(a), nm(b)) for (a, b) in counted),
+             "clearance_fail": sorted("%s|%s" % (nm(a), nm(b)) for (a, b) in cl_fail),
+             "contacts": [{"pair": [nm(a), nm(b)], "mode": r["mode"], "gap": r["gap"]}
+                          for (a, b), r in sorted(RULE.items())],
              "rest_overlap": {"%s|%s" % (nm(a), nm(b)): v
                               for (a, b), v in rest.items()
                               if v > 1e-3}}
@@ -7088,7 +7349,7 @@ class Transpiler:
         # Joint: which node DREW each shape of the body, for the same reason as a
         # Drop's container — the viewer gives each piece of the Mechanism's scene
         # its own colour and finish from it (body.owner).
-        if node.type == "Coupling":
+        if node.type in ("Coupling", "Contact"):
             subs["joint_name"] = repr(getattr(node, "title", None) or node.id)
         if node.type == "Joint":
             subs["shape_ids"] = repr([fn for (fn, _fs) in feeds.get("shape", [])])

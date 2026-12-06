@@ -422,3 +422,54 @@ contatto e posa risolta per contatto, inviluppo spazzato, sezione animata.
 Uno scorrimento deciso da una legge che dipende da un corpo mosso dagli
 ingranaggi viene applicato DOPO aver letto le coppie in presa del fotogramma:
 per un cambio comandato da una camma la presa si aggiorna al fotogramma dopo.
+
+## Registro della fase 3 — collisioni misurate (2026-12-06)
+
+Branch `feat/kin-collide` da `deploy/vt-int-gh` (la linea di produzione, che ha
+già la fase 2 come cherry-pick `84455fc`/`8bee99c`).
+
+- **`Contact(a, b, mode, gap)`** (nodo nuovo, si cabla nel Mechanism come un Pin):
+  `expected` (contatto voluto: elencato, mai contato; «NEVER touches» se non si
+  toccano mai — una dichiarazione sbagliata si vede), `ignore`, `clearance ≥ gap`
+  (requisito su tutta la corsa, inizio compreso: una sovrapposizione o un
+  fotogramma sotto il gioco = FAIL).
+- **Prima collisione** fra le coppie che contano: posizione VERA del contatto
+  per bisezione (40 passi) fra l'ultimo fotogramma libero e il primo dentro,
+  sui valori dei giunti interpolati linearmente fra i fotogrammi cotti; il
+  report dà tutti i giunti in quell'istante (angolo e scorrimento). Poi il primo
+  fotogramma dentro, con volume, profondità e punto.
+- **Profondità e punto**: per il picco di ogni coppia, l'intersezione → volume,
+  area e baricentro in numpy (`_man_stats`); profondità = 2V/A (spessore medio:
+  esatto per una sovrapposizione sottile, che è il caso che interessa; per un
+  blocco attraversato da parte a parte è solo un ordine di grandezza).
+- **Gioco minimo nel tempo**: `Manifold.min_gap` per fotogramma su ogni coppia
+  entro una finestra (1 mm, o 3× il gioco dichiarato), prefiltro sui bbox; il
+  minimo è raffinato con una sezione aurea fra i fotogrammi vicini. Le coppie
+  senza regola che passano entro 1 mm senza toccarsi → «closest approach».
+  `trace.gaps` è la curva gioco-tempo per coppia (per il grafico della fase 6).
+- **Corretto un difetto che c'era**: il riferimento «già sovrapposto» era la
+  posa con tutti gli angoli a 0; nel cambio le ruote lì sono modellate dente su
+  dente (149 mm³), e l'urto vero dell'innesto della 2ª (14,6 mm³) finiva
+  nascosto sotto «already overlapping in the REST pose». Ora il riferimento è
+  il PRIMO FOTOGRAMMA (l'assieme come parte, ruote già in fase).
+
+Verifiche contro risposte note (`tests/test_mechanism_collide.py`, gira nel
+container — l'immagine non ha pytest, si installa in un container usa e getta):
+braccio di 50 mm che ruota contro un montante: primo contatto **80,49°** contro
+80,486° analitici (il fotogramma campionato diceva 82°); al picco un blocco
+4×6×4 = 96 mm³ centrato sul montante; gioco minimo dalla punta **0,460 mm**
+contro 0,460 analitico, a t=0,731 (= 87,7°, la punta sull'asse y);
+clearance 0,3 ok / 0,6 FAIL; expected / ignore / «NEVER touches»; una clearance
+che fallisce già alla posa d'inizio.
+
+Grafi veri (container usa e getta, codice del branch, immagine `:pre-aa`):
+- `gearbox-2-speed`: «FIRST contact at t=0.5707 — … Gruppo scorrevole −150.00° /
+  **10.000 mm**» (l'innesto comincia esattamente quando le facce cominciano a
+  sovrapporsi assialmente), punto (30.0, −0.1, 26.2) = a metà interasse; poi gli
+  stessi 10 fotogrammi e 14,56 mm³ di picco registrati l'11/10; closest approach
+  scanalato 0,100 mm. **Costo: 1,8 → 3,3 s** per il meccanismo (i min_gap delle
+  coppie sempre vicine: ruote in presa, scanalato). Da tenere d'occhio: se pesa,
+  closest approach solo su richiesta.
+- `hinge-slide` + due Contact clearance ≥ 0,5: barilotto ↔ metà fissa min 0,879
+  mm (lo spigolo del barilotto quadrato, √2·1,5 = 2,12 contro 3 mm), barilotto ↔
+  metà mobile mai sotto 1,5; le due metà si toccano (0,000 mm) a chiuso — vero.
