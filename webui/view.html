@@ -558,6 +558,7 @@ import * as INK from '/static/view-ink.js';
 import * as BIMG from '/static/brush-img.js';
 import * as TOOLS from '/static/view-tools.js';
 import { initSection } from '/static/view-section.js';
+import { initGapChart, NARROW as GAP_NARROW } from '/static/view-gap.js';
 import * as LOOK from '/static/view-look.js';
 import { makePlate, plateSprites, installPlates, GHOST } from '/static/view-plates.js';
 import * as VP from '/static/view-plane.js';
@@ -636,6 +637,10 @@ function writeHash() {
     const off = anims.filter(a => Math.abs(a.t - clock.t) > 5e-4);
     if (off.length && !clock.playing) ps.push('tt=' + off.map(a => `${a.id}:${+a.t.toFixed(3)}`).join(','));
     if ($('tl').classList.contains('tracks') && !off.length) ps.push('tracks=1');
+    if (anims.some(a => a.gap)) {           // only when it differs from this screen's default
+      const on = $('tl').classList.contains('gap');
+      if (on === GAP_NARROW()) ps.push('gap=' + (on ? 1 : 0));
+    }
   }
   history.replaceState(null, '', location.pathname + (ps.length ? '#' + ps.join('&') : ''));
 }
@@ -684,6 +689,7 @@ function poseTrack(a, t) {
   SECUI.sec.posed();               // ✂ the outline follows once the pieces stop
   viewer.invalidate();             // the viewer draws on demand, not every frame
   if (a.el) { a.el.range.value = a.t; a.el.time.textContent = fmtT(a.t, a.T); }
+  if (a.gap) a.gap.draw();         // ⌇ Gioco: the cursor follows
 }
 function poseAll(t) {
   clock.t = Math.min(Math.max(t, 0), 1);
@@ -775,11 +781,28 @@ function initTimeline(view) {
     const [id, v] = kv.split(':'); const a = anims.find(x => x.id === id);
     if (a && Number.isFinite(parseFloat(v))) poseTrack(a, parseFloat(v));
   }
+  // ⌇ Gioco (view-gap.js): a Mechanism's measured clearance, per pair along t —
+  // one chart, for the first track that carries it
+  for (const a of anims) {
+    const plans = a.obj.userData.isScene ? a.obj.children.map(c => c.userData.anim) : [a.anim];
+    const clr = plans.map(p => p && p.clearance).find(c => c && c.pairs && c.pairs.length);
+    if (!clr) continue;
+    a.gap = initGapChart({
+      tl: $('tl'), before: $('tl-mode'), clr, getT: () => a.t, onToggle: writeHash,
+      seek: t => {
+        if (t == null) { writeHash(); return; }
+        if (clock.playing) setPlaying(false);
+        if (anims.length === 1) poseAll(t); else poseTrack(a, t);
+      } });
+    a.gap.show(hashParam('gap') === '1' || (hashParam('gap') !== '0' && !GAP_NARROW()));
+    break;
+  }
   // one track needs no track panel: the master slider IS its slider
   $('tl-trk').hidden = anims.length < 2;
   if (anims.length > 1 && (tt || hashParam('tracks') === '1')) $('tl').classList.add('tracks');
   $('vp').classList.add('has-anim');
   $('tl').hidden = false;
+  for (const a of anims) if (a.gap) a.gap.draw();     // it can measure itself only now
   if (hashParam('play') === '1') setPlaying(true);
   requestAnimationFrame(tick);
 }

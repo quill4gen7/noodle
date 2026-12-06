@@ -538,3 +538,30 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
   part_through`. Costo: 0,35–0,45 s (≈ 240 pose).
 - Non fatto: offset della mesh per il gioco di stampa (si spazza un pezzo
   ingrandito), inviluppo esatto tra le pose.
+
+## Registro del punto 6 — sezione che segue il moto + grafico del gioco in /view (2026-12-07)
+
+- **La sezione animata c'era già**: ✂ Sezione di /view (view-section.js) taglia
+  per pezzo con lo stencil a ogni fotogramma e ridisegna il contorno quando i
+  pezzi si fermano. Verificato su `gearbox-2-speed`, piano z = 27: a t=0,3 la
+  ruota scorrevole è sotto il piano e non c'è taglio, a t=0,6 è salita ed è
+  campita. Nessun codice nuovo.
+- **⌇ Gioco** (`webui/view-gap.js`): sotto la timeline, per ogni coppia
+  controllata, il gioco lungo t — sopra lo zero il gioco in mm, sotto la
+  profondità della compenetrazione (2V/A, misurata a OGNI fotogramma che
+  collide, non solo al picco), soglia delle clearance tratteggiata, coppie non
+  contate (sovrapposte già all'inizio) sbiadite, primo contatto bisecato come
+  riga rossa. Cursore = t della traccia; premi/trascina = vai lì (aggancio al
+  primo contatto entro 8 px); la legenda dice il valore al cursore e porta al
+  punto più stretto della coppia.
+- **I dati** viaggiano nel piano del primo corpo (`anim.clearance`: `times` 0..1,
+  per coppia `d` con segno o null oltre la finestra, `mode`, `gap`, `win`,
+  `counted`, `fail`, `rest`, `min`, `peak`; `first`), quindi arrivano in
+  view.json e in ogni generazione senza un formato nuovo. Anche in `trace`.
+- Sul telefono (≤ 760 px) parte CHIUSO: il player copre già metà del pezzo;
+  `gap=1` / `gap=0` nell'hash solo quando differisce dal default dello schermo.
+- **Difetto trovato, non corretto qui**: `scripts/build_pages.py` (il sito
+  statico) copia i moduli a mano e non spedisce view-section, view-look,
+  view-plates, view-plane, view-screen (né ora view-gap): la /view statica
+  non carica. La correzione naturale (copiare `webui/*.js`) rompe 4 test che
+  cercano i nomi nello script: va fatta insieme a quei test.

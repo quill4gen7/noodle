@@ -253,3 +253,23 @@ def test_the_carved_pocket_lets_the_part_through():
     assert "collisions while moving: none in" in out["report"], out["report"]
     full = G["_mechanism"]([arm, base], 1.0, 0.0, 0.0, "clash", 50)
     assert "collisions while moving (" in full["report"]       # without it, it digs in
+
+
+# --- the clearance chart's data (drawn by /view under the timeline) ------------
+def test_the_clearance_series_is_signed_and_rides_the_first_body():
+    out = _run(POST, check=120)
+    c = out["trace"]["clearance"]
+    assert out["bodies"][0]._noodle_anim["clearance"] is c
+    (p,) = [x for x in c["pairs"] if {x["a"], x["b"]} == {"arm", "post"}]
+    assert p["counted"] and p["mode"] == "none"
+    assert len(p["d"]) == len(c["times"])
+    neg = [v for v in p["d"] if v is not None and v < 0]
+    pos = [v for v in p["d"] if v is not None and v > 0]
+    assert neg and pos                          # it closes in, then digs in
+    assert min(neg) <= p["peak"][1] + 1e-9      # the deepest frame is at least the peak's
+    assert c["first"]["t"] == pytest.approx(_analytic_contact() / 120, abs=1e-4)
+    ring = _run(RING, rules=[("clearance", 0.3)], check=120)["trace"]["clearance"]
+    (r,) = ring["pairs"]
+    assert r["mode"] == "clearance" and not r["fail"]
+    assert r["min"][1] == pytest.approx(0.460, abs=2e-3)
+    assert all(v is None or v > 0 for v in r["d"])

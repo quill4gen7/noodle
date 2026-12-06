@@ -4070,7 +4070,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     clash_mesh = None
     n_chk = int(_check or 0)
     hits, skipped, sample, rest = {}, [], [], {}
-    gaps, peaks, first, gap_min, touch = {}, {}, None, {}, {}
+    gaps, peaks, first, gap_min, touch, hdep = {}, {}, None, {}, {}, {}
+    clr = None
     WIN = 1.0                      # mm: an undeclared pair's "closest approach"
     RULE = {}                      # (a, b) sorted -> the Contact declared on it
     for r_ in RULES:
@@ -4170,11 +4171,14 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 sep = max(max(ba[i] - bb[i + 3], bb[i] - ba[i + 3]) for i in range(3))
                 if sep > win:
                     continue                       # farther apart than we care
-                v = 0.0
+                v, x_ = 0.0, None
                 if sep <= 0.0:
-                    v = (ma ^ mb).volume()
+                    x_ = ma ^ mb
+                    v = x_.volume()
                 if v > 1e-3:
                     hits.setdefault((a, b), []).append((tau, v))
+                    ar_ = x_.surface_area()
+                    hdep[(a, b, tau)] = (2.0 * v / ar_) if ar_ > 1e-12 else 0.0
                     continue
                 g = float(ma.min_gap(mb, win))
                 if rule is not None and rule["mode"] == "expected":
@@ -4281,6 +4285,50 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         if acc:
             clash_mesh = _from_manifold(acc[0] if len(acc) == 1 else
                                         mf.Manifold.batch_boolean(acc, mf.OpType.Add))
+
+    # the clearance chart (/view draws it under the timeline): per pair, one value
+    # per checked frame — the gap in mm, MINUS the depth while they overlap, 0
+    # for an expected contact touching, None when farther apart than the window
+    if n_chk > 0 and sample:
+        ser = []
+        for a, b in pairs_chk:
+            rule = RULE.get((a, b))
+            mode = rule["mode"] if rule else "none"
+            if mode == "ignore":
+                continue
+            hs, gd, tc = (dict(hits.get((a, b), [])), dict(gaps.get((a, b), [])),
+                          dict(touch.get((a, b), [])))
+            if not (hs or gd or tc or rule):
+                continue
+            d_ = []
+            for tau in sample:
+                if tau in hs:
+                    d_.append(round(-hdep.get((a, b, tau), 0.0), 4))
+                elif tau in gd:
+                    d_.append(round(gd[tau], 4))
+                elif tau in tc:
+                    d_.append(0.0)
+                else:
+                    d_.append(None)
+            gm = gap_min.get((a, b))
+            pk = peaks.get((a, b))
+            ser.append({"a": J[a]["name"], "b": J[b]["name"], "mode": mode,
+                        "gap": float(rule["gap"]) if rule else 0.0,
+                        "win": (max(WIN, 3.0 * rule["gap"])
+                                if rule and mode == "clearance" else WIN),
+                        "counted": (a, b) in counted, "fail": (a, b) in cl_fail,
+                        "rest": rest.get((a, b), 0.0) > 1e-3,
+                        "min": [gm[0] / Ttot, gm[1]] if gm else None,
+                        "peak": ([pk["t"], -pk["depth"], pk["volume"]] if pk else None),
+                        "d": d_})
+        clr = {"times": [tau / Ttot for tau in sample], "pairs": ser,
+               "first": ({"pair": first["pair"], "t": first["contact_t"]}
+                         if first else None),
+               "precision": PREC}
+        if bodies:
+            pl0 = getattr(bodies[0], "_noodle_anim", None)
+            if isinstance(pl0, dict):
+                pl0["clearance"] = clr
 
     # report --------------------------------------------------------------------
     def nm(k):
@@ -4477,6 +4525,7 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
              "clearance_fail": sorted("%s|%s" % (nm(a), nm(b)) for (a, b) in cl_fail),
              "contacts": [{"pair": [nm(a), nm(b)], "mode": r["mode"], "gap": r["gap"]}
                           for (a, b), r in sorted(RULE.items())],
+             "clearance": clr,
              "rest_overlap": {"%s|%s" % (nm(a), nm(b)): v
                               for (a, b), v in rest.items()
                               if v > 1e-3}}

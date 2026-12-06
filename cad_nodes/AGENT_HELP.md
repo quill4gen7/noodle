@@ -627,6 +627,12 @@ Nodes, category `mechanism`:
   on the real geometry. `toward max` with no spring in mind = "how far can it
   go" (the travel to contact). Report: `follower …: lo–hi (in contact N
   frames, free at its stop M)`, `JAMMED` if it overlaps even at the far end.
+- **Show it, do not paste it**: `cad_snapshot` a graph with a Mechanism and send
+  the `/view` link — the player has **⌇ Gioco**, the clearance of every checked
+  pair along t (gap above zero, overlap depth below, declared clearances dashed,
+  the bisected first contact marked; click = go there), and ✂ Sezione cuts the
+  moving parts live. The same numbers are in the report and in
+  `view.previews[<mechanism>].bodies[0].anim.clearance`.
 - `Swept Volume(shape, frame?)` — the space a moving body sweeps, as a mesh:
   `shape` = one Mechanism body (`List Item` on the Mechanism's `result`, index
   = order of its joints), or an Animate / Drop-scene body. Poses sampled so
