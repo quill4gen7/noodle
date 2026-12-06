@@ -583,3 +583,21 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
   box del modello entro 1e-6, volume identico; corpo mesh idem.
 - Prova vera: bundle di `swing-pocket` a t = 0,25 → leva piatta (z fino a
   10); con `at t` → z fino a 8,66 = 10·cos 30°. Stesso volume.
+
+## Registro del punto 7b — glTF animato (2026-12-07)
+
+- Nodo **`Export Animation`** → un `.glb` animato, scritto a mano (struct +
+  json, nessuna dipendenza): un nodo glTF per corpo, mesh = il pezzo COME
+  MODELLATO (stessa inversa esatta della posa cotta del punto 7a), animazione =
+  i keyframe `keys` del corpo come canali LINEAR di traslazione e rotazione —
+  lo stesso lerp + slerp di /view. Quaternioni resi continui (q e −q sono la
+  stessa rotazione, ma glTF interpola le componenti). Nodo radice: scala 0,001
+  (mm → m) e −90° su X (Z-up → Y-up). Corpi senza piano = nodi fermi.
+- Verifiche: decoder indipendente nel test (GLB letto byte per byte): a t = 0,
+  ½, 1 i vertici di ogni corpo, portati nel mondo con la TRS del file,
+  coincidono col box del corpo posato dal motore entro 0,02 mm (braccio + figlio
+  che ruota e scorre, cotto a t = 0,3: il t dello slider non conta). **Khronos
+  glTF-Validator 2.0.0-dev.3.10: 0 errori, 0 avvisi** sul cambio a due marce
+  (6 corpi, 481 keyframe, 415 KB, 1,5 s) e su swing-pocket.
+- Non fatto: colori del nodo (il runtime non vede il grafo: tinta per corpo),
+  morph/skin (non servono a corpi rigidi).

@@ -631,6 +631,11 @@ Nodes, category `mechanism`:
   Export nodes, ⬇ and the 📦 bundle write each body where it was modelled,
   whatever `t` the slider shows; `at t` exports the pose on screen. Never
   reset `t` to export, and never export through a copy of the parts.
+- **A file the client can play**: `Export Animation` (wire the Mechanism's
+  `result`) writes one animated `.glb` — each body a node, the part as
+  modelled, the motion as the same keyframes /view plays; metres and Y-up, so
+  Windows 3D Viewer, Blender, `<model-viewer>` and phone AR open it as is.
+  It lands in the project's `exports/` like any Export node.
 - **Show it, do not paste it**: `cad_snapshot` a graph with a Mechanism and send
   the `/view` link — the player has **⌇ Gioco**, the clearance of every checked
   pair along t (gap above zero, overlap depth below, declared clearances dashed,

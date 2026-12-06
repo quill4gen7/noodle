@@ -3216,6 +3216,128 @@ def _export_pose(_x):
     return _drop_apply(_x, _np.eye(3), _np.zeros(3), ops) if ops else _x.moved(Location())
 
 
+def _export_glb_anim(_shapes, _path, _precision=0.05):
+    \"\"\"An ANIMATED glTF (.glb) of moving bodies — the file to send a client.
+
+    One glTF node per body: its mesh is the part AS MODELLED and its animation
+    is the body's own `keys` plan (Mechanism, Animate, Drop scene) as linear
+    translation + rotation channels — the same lerp + slerp the viewer plays,
+    so the file moves exactly like /view. A body with no keys plan is static,
+    where it is drawn. glTF is metres and Y-up: a root node scales mm → m and
+    turns Z-up into Y-up, so the parts keep their size and their up.\"\"\"
+    import json as _json
+    import struct as _struct
+    import numpy as _np
+    items = []
+    for v in (_shapes if isinstance(_shapes, (list, tuple)) else [_shapes]):
+        if isinstance(v, (list, tuple)):
+            items.extend(v)
+        elif v is not None:
+            items.append(v)
+    if not items:
+        raise ValueError("Export Animation: nothing wired")
+    blob, views, accs, meshes, nodes, chans, samps = bytearray(), [], [], [], [], [], []
+    mats = []
+
+    def add(arr, comp, kind, target=None, minmax=False):
+        a = _np.ascontiguousarray(arr)
+        while len(blob) % 4:
+            blob.append(0)
+        off = len(blob)
+        blob.extend(a.tobytes())
+        bv = {"buffer": 0, "byteOffset": off, "byteLength": a.nbytes}
+        if target:
+            bv["target"] = target
+        views.append(bv)
+        acc = {"bufferView": len(views) - 1, "componentType": comp,
+               "count": int(a.shape[0]), "type": kind}
+        if minmax:
+            acc["min"] = [float(x) for x in a.min(axis=0)] if a.ndim > 1 else [float(a.min())]
+            acc["max"] = [float(x) for x in a.max(axis=0)] if a.ndim > 1 else [float(a.max())]
+        accs.append(acc)
+        return len(accs) - 1
+    T_end = 0.0
+    for i, v in enumerate(items):
+        pl = getattr(v, "_noodle_anim", None)
+        keys = isinstance(pl, dict) and pl.get("kind") == "keys" and pl.get("times")
+        if keys:                              # posed geometry -> as modelled
+            if pl.get("at"):
+                at = pl["at"]
+                h = math.radians(float(at["deg"])) / 2.0
+                R = _quat_mat([*(_np.asarray(at["axis"], float) * math.sin(h)), math.cos(h)])
+                Mb = _np.eye(4)
+                Mb[:3, :3] = R
+                Mb[:3, 3] = _np.asarray(at["t"], float)
+            else:
+                Mb = _plan_matrix(pl, float(pl["t"]) * float(pl.get("T") or pl["times"][-1] or 1.0))
+            Minv = _np.linalg.inv(Mb)
+        m = v if _is_mesh(v) else _tess_abs(v, _precision)
+        P = _np.asarray(m.tm.vertices, float)
+        if keys:
+            P = P @ Minv[:3, :3].T + Minv[:3, 3]
+        F = _np.asarray(m.tm.faces, _np.uint32)
+        # flat-ish shading without seams: per-vertex normals of the welded mesh
+        N = _np.asarray(_tm().Trimesh(vertices=P, faces=F, process=False).vertex_normals, float)
+        ip = add(P.astype(_np.float32), 5126, "VEC3", 34962, True)
+        inn = add(N.astype(_np.float32), 5126, "VEC3", 34962)
+        ii = add(F.reshape(-1), 5125, "SCALAR", 34963)
+        mats.append({"pbrMetallicRoughness": {     # a hue per body (golden angle)
+            "baseColorFactor": list(_hsv_rgb((i * 0.618034) % 1.0, 0.55, 0.85)) + [1.0],
+            "metallicFactor": 0.1, "roughnessFactor": 0.6}})
+        meshes.append({"name": "body%d" % i, "primitives": [{
+            "attributes": {"POSITION": ip, "NORMAL": inn}, "indices": ii, "material": i}]})
+        name = str(getattr(v, "_noodle_owner", None) or "body%d" % i)
+        node = {"name": "%s_%d" % (name, i), "mesh": i}
+        if keys:
+            ts = _np.asarray(pl["times"], _np.float32)
+            c0 = _np.asarray(pl.get("c0") or [0, 0, 0], float)
+            trs, rots = [], []
+            for p_, q_ in zip(pl["pos"], pl["quat"]):
+                Rq = _quat_mat(q_)
+                trs.append(_np.asarray(p_, float) - Rq @ c0)
+                q = _np.asarray(q_, float)
+                rots.append(q / _np.linalg.norm(q))
+            for k in range(1, len(rots)):          # shortest path, as slerp takes it
+                if float(rots[k] @ rots[k - 1]) < 0:
+                    rots[k] = -rots[k]
+            it = add(ts, 5126, "SCALAR", None, True)
+            ot = add(_np.asarray(trs, _np.float32), 5126, "VEC3")
+            orr = add(_np.asarray(rots, _np.float32), 5126, "VEC4")
+            samps += [{"input": it, "output": ot, "interpolation": "LINEAR"},
+                      {"input": it, "output": orr, "interpolation": "LINEAR"}]
+            ni = len(nodes) + 1                       # +1: the root comes first
+            chans += [{"sampler": len(samps) - 2, "target": {"node": ni, "path": "translation"}},
+                      {"sampler": len(samps) - 1, "target": {"node": ni, "path": "rotation"}}]
+            node["translation"] = [float(x) for x in trs[0]]
+            node["rotation"] = [float(x) for x in rots[0]]
+            T_end = max(T_end, float(ts[-1]))
+        nodes.append(node)
+    s2 = math.sqrt(0.5)
+    root = {"name": "noodle (mm, Z up)", "scale": [0.001, 0.001, 0.001],
+            "rotation": [-s2, 0.0, 0.0, s2], "children": list(range(1, len(nodes) + 1))}
+    while len(blob) % 4:
+        blob.append(0)
+    doc = {"asset": {"version": "2.0", "generator": "noodle Export Animation"},
+           "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [root] + nodes,
+           "meshes": meshes, "materials": mats, "accessors": accs,
+           "bufferViews": views, "buffers": [{"byteLength": len(blob)}]}
+    if chans:
+        doc["animations"] = [{"name": "motion", "channels": chans, "samplers": samps}]
+    js = _json.dumps(doc, separators=(",", ":")).encode()
+    js += b" " * ((4 - len(js) % 4) % 4)
+    out = (_struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob))
+           + _struct.pack("<II", len(js), 0x4E4F534A) + js
+           + _struct.pack("<II", len(blob), 0x004E4942) + bytes(blob))
+    with open(_path, "wb") as fh:
+        fh.write(out)
+    return _path
+
+
+def _hsv_rgb(_h, _s, _v):
+    import colorsys
+    return colorsys.hsv_to_rgb(_h, _s, _v)
+
+
 def _keys_plan_of(_x, _who, _what):
     pl = getattr(_x, "_noodle_anim", None)
     if isinstance(pl, dict) and pl.get("kind") == "keys" and pl.get("times"):

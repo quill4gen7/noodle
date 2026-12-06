@@ -679,3 +679,10 @@ def test_every_file_writer_goes_through_export_pose():
     assert '{func}(_export_pose(__result__)' in src
     mech = catalog.get("Mechanism")
     assert [p.default for p in mech.params if p.name == "export_pose"] == ["model"]
+
+
+def test_export_animation_takes_the_whole_list_and_writes_through_out():
+    from cad_nodes import catalog
+    nd = catalog.get("ExportAnimation")
+    assert nd.inputs[0].list_access                 # one file, not one per body
+    assert "_export_glb_anim({shape}, _out({path}" in nd.code_template["algebra"]

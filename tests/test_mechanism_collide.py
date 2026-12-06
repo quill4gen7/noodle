@@ -314,3 +314,86 @@ def test_a_mesh_body_exports_as_modelled_too():
     out = G["_mechanism"]([arm], 0.5, 0.0, 0.0, "clash", 0)
     back = EP(out["bodies"][0])
     assert back.tm.bounds.ravel().tolist() == pytest.approx(m.tm.bounds.ravel().tolist(), abs=1e-6)
+
+
+# --- Export Animation: one animated .glb, decoded here by hand -------------------
+import json as _json  # noqa: E402
+import struct as _struct  # noqa: E402
+
+import numpy as _np  # noqa: E402
+
+
+def _read_glb(path):
+    b = open(path, "rb").read()
+    magic, ver, total = _struct.unpack_from("<III", b, 0)
+    assert (magic, ver, total) == (0x46546C67, 2, len(b))
+    jl, jt = _struct.unpack_from("<II", b, 12)
+    assert jt == 0x4E4F534A and jl % 4 == 0
+    doc = _json.loads(b[20:20 + jl])
+    bl, bt = _struct.unpack_from("<II", b, 20 + jl)
+    assert bt == 0x004E4942 and bl == doc["buffers"][0]["byteLength"]
+    bin_ = b[28 + jl:28 + jl + bl]
+
+    def acc(i):
+        a = doc["accessors"][i]
+        v = doc["bufferViews"][a["bufferView"]]
+        n = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[a["type"]]
+        dt = {5126: _np.float32, 5125: _np.uint32}[a["componentType"]]
+        x = _np.frombuffer(bin_, dt, a["count"] * n, v["byteOffset"])
+        assert v["byteOffset"] % 4 == 0
+        return x.reshape(-1, n) if n > 1 else x
+    return doc, acc
+
+
+def _q2m(q):
+    x, y, z, w = q
+    return _np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def test_the_animated_glb_moves_exactly_like_the_mechanism(tmp_path):
+    def mech(t):
+        arm = _joint([ARM], "arm", _axis="z", _kind="revolute",
+                     _turn=G["_keyframes"]("0:0, 1:90"))
+        sl = G["_joint"]([POST], _pivot=V(0, 0, 0), _parent=arm, _axis="x",
+                         _kind="prismatic", _slide=G["_keyframes"]("0:0, 1:10"),
+                         _id="s", _name="s")
+        return G["_mechanism"]([arm, sl], t, 0.0, 0.0, "clash", 0)
+    out = mech(0.3)                                   # baked at some t: must not matter
+    p = str(tmp_path / "m.glb")
+    G["_export_glb_anim"](out["bodies"], p)
+    doc, acc = _read_glb(p)
+    root = doc["nodes"][0]
+    assert root["scale"] == [0.001] * 3 and root["children"] == [1, 2]
+    up = _q2m(root["rotation"]) @ _np.array([0.0, 0.0, 1.0])
+    assert list(up) == pytest.approx([0, 1, 0], abs=1e-9)   # noodle's Z up is glTF's Y up
+    an = doc["animations"][0]
+    T = float(acc(an["samplers"][0]["input"])[-1])
+    for frac in (0.0, 0.5, 1.0):
+        ref = mech(frac)["bodies"]                    # the engine's own pose at frac
+        for k, body in enumerate(ref):
+            ni = k + 1
+            tr = [c for c in an["channels"] if c["target"]["node"] == ni]
+            vals = {c["target"]["path"]: acc(an["samplers"][c["sampler"]]["output"]) for c in tr}
+            times = acc(an["samplers"][tr[0]["sampler"]]["input"])
+            j = int(_np.argmin(abs(times - frac * T)))
+            assert abs(times[j] - frac * T) < 1e-6        # a key at 0, ½, 1
+            R, tt = _q2m(vals["rotation"][j]), vals["translation"][j]
+            P = acc(doc["meshes"][doc["nodes"][ni]["mesh"]]["primitives"][0]["attributes"]["POSITION"])
+            W = P @ R.T + tt                               # mm, Z up (root undone)
+            want = body.bounding_box()
+            assert list(W.min(0)) == pytest.approx([want.min.X, want.min.Y, want.min.Z], abs=0.02)
+            assert list(W.max(0)) == pytest.approx([want.max.X, want.max.Y, want.max.Z], abs=0.02)
+    import trimesh
+    sc = trimesh.load(p)
+    assert len(sc.geometry) == 2
+
+
+def test_a_still_body_is_a_static_node():
+    import tempfile
+    import os
+    p = os.path.join(tempfile.mkdtemp(), "s.glb")
+    G["_export_glb_anim"]([Box(2, 2, 2)], p)
+    doc, _ = _read_glb(p)
+    assert "animations" not in doc and len(doc["nodes"]) == 2

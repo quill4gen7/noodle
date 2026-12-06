@@ -2705,6 +2705,25 @@ register(NodeDef("ExportGLTF", "export", "Export glTF",
     code_template={"algebra": "export_gltf(_export_pose({shape}), _out({path}, {node_id!r}))"},
     description="Write the shape to a glTF file (web/AR viewers, three.js)."))
 
+register(NodeDef("ExportAnimation", "export", "Export Animation",
+    aliases=["gltf animato", "glb", "animated gltf", "animazione", "export motion",
+             "esporta animazione", "cliente", "client", "ar"],
+    inputs=[Socket("shape", WIRE_SOLID, accepts=[WIRE_MESH, WIRE_DATA], list_access=True)],
+    params=[Param("path", "str", "path", "animation.glb", widget="input"),
+            _f("precision", 0.05, 0.005, 1.0, step=0.01, label="mesh precision mm",
+               soft_max=0.5)],
+    outputs=[],
+    code_template={"algebra": "_export_glb_anim({shape}, _out({path}, {node_id!r}), "
+                              "{precision})"},
+    description="Write the MOVING bodies to one animated glTF (.glb) — the file "
+                "to send a client: Windows 3D Viewer, Blender, three.js, any "
+                "<model-viewer> page and phones' AR open it and play it. Wire a "
+                "Mechanism's `result` (or Animate / Drop-scene bodies): each body "
+                "becomes a node, its mesh the part as MODELLED and its motion the "
+                "same keyframes /view plays (linear position + rotation). A body "
+                "with no motion stays where it is. Metres and Y-up, as glTF wants "
+                "(a root node converts from noodle's mm and Z-up)."))
+
 register(NodeDef("ExportSVG", "export", "Export SVG",
     inputs=[Socket("shape", WIRE_SURFACE, accepts=[WIRE_CURVE])],
     params=[Param("path", "str", "path", "output.svg", widget="input")],

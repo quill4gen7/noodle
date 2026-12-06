@@ -254,6 +254,19 @@
     727.1898604444543
    ],
    "title": "Report verifica"
+  },
+  {
+   "id": "glb",
+   "type": "ExportAnimation",
+   "params": {
+    "path": "swing-pocket.glb",
+    "precision": 0.05
+   },
+   "position": [
+    3267.2,
+    1090.1898604444543
+   ],
+   "title": "Animazione per il cliente"
   }
  ],
  "connections": [
@@ -417,6 +430,13 @@
    "from_socket": "report",
    "to_node": "rep2",
    "to_socket": "value"
+  },
+  {
+   "id": "l24",
+   "from_node": "mech2",
+   "from_socket": "result",
+   "to_node": "glb",
+   "to_socket": "shape"
   }
  ]
 }
