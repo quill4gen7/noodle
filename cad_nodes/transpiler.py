@@ -3161,7 +3161,8 @@ def _pin(_a, _b=None, _at=None, _id=None):
     \"\"\"A point two bodies SHARE: a pin through both, a ball joint. Given in the
     rest pose (world); unwired `_b` = the ground. It is what closes a loop — a
     four-bar, a slider-crank, a finger driven through a link — and a Mechanism
-    solves the angles of the free bodies so that every pin stays shut.\"\"\"
+    solves the free bodies (angles, and undriven prismatic slides) so that
+    every pin stays shut.\"\"\"
     p = _pt(_at)
     if p is None:
         raise ValueError("a Pin needs `at`: the point the two bodies share")
@@ -4034,37 +4035,52 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 done.add(j)
                 queue.append(j)
 
+    loop_slide = {}                       # k -> the slide a loop solved last frame
+    FOLD = {(F[0], F[1]) for F in FOL}
+
     def close_loops(done, tau):
         \"\"\"Solve the free bodies tied to pins so every pin stays shut.\"\"\"
         if not PINS:
             return set()
-        U = set()
+        U, US = set(), set()
         for pn in PINS:
             for j in (pn["a"], pn["b"]):
                 k = ix(j) if j is not None else -1
                 while k >= 0:
                     if k not in done and k not in LAWT:
                         U.add(k)
+                    # a slide nobody decides is an unknown too: the slider of a
+                    # slider-crank, a pin running in a slot
+                    if (J[k]["kind"] in ("prismatic", "free") and slide_f[k] is None
+                            and (k, "slide") not in tgt_of and (k, "slide") not in FOLD):
+                        US.add(k)
                     k = PAR[k]
-        U = sorted(U)
-        if not U:
+        U, US = sorted(U), sorted(US)
+        if not U and not US:
             return set()
+        for k in US:                     # warm start: where it was a frame ago
+            S[k] = loop_slide.get(k, 0.0)
+        nU = len(U)
         at = [_np.asarray(pn["at"], dtype=float) for pn in PINS]
         ka = [ix(pn["a"]) for pn in PINS]
         kb = [ix(pn["b"]) if pn["b"] is not None else -1 for pn in PINS]
 
         def resid(x):
-            th = list(TH)
-            for u, v in zip(U, x):
+            th, sl = list(TH), list(S)
+            for u, v in zip(U, x[:nU]):
                 th[u] = v
-            PO = poses(th, S)
+            for u, v in zip(US, x[nU:]):
+                sl[u] = v
+            PO = poses(th, sl)
             r = []
             for p, a, b in zip(at, ka, kb):
                 pa = PO[a][0] @ p + PO[a][1]
                 pb = (PO[b][0] @ p + PO[b][1]) if b >= 0 else p
                 r.extend(pa - pb)
             return _np.asarray(r)
-        x = _np.asarray([TH[u] for u in U], dtype=float)
+        x = _np.asarray([TH[u] for u in U] + [S[u] for u in US], dtype=float)
+        # never jump branches: at most 0.5 rad or 5 mm per iteration
+        cap = _np.asarray([0.5] * nU + [5.0] * len(US))
         lam = 1e-6
         r = resid(x)
         for _it in range(60):
@@ -4078,7 +4094,7 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
             A = Jm.T @ Jm
             step = _np.linalg.solve(A + lam * (_np.diag(_np.diag(A)) + 1e-12 * _np.eye(len(x))),
                                     -Jm.T @ r)
-            step = _np.clip(step, -0.5, 0.5)          # never jump branches
+            step = _np.clip(step, -cap, cap)
             r2 = resid(x + step)
             if float(r2 @ r2) < float(r @ r):
                 x, r, lam = x + step, r2, max(lam / 10, 1e-12)
@@ -4086,8 +4102,11 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 lam *= 10
                 if lam > 1e8:
                     break
-        for u, v in zip(U, x):
+        for u, v in zip(U, x[:nU]):
             TH[u] = float(v)
+        for u, v in zip(US, x[nU:]):
+            S[u] = float(v)
+            loop_slide[u] = float(v)
         gap = float(_np.abs(r).max()) if len(r) else 0.0
         if gap > 1e-3:
             misses.append((tau, gap))

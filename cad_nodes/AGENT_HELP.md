@@ -654,7 +654,10 @@ Nodes, category `mechanism`:
 - `follows` + `ratio` on a Joint: linear turn coupling (belt, splined cluster,
   reversal). `SpurGear`s on different Joints find their mesh from geometry.
 - `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
-  slider-crank); the free bodies are solved every frame.
+  slider-crank); the free bodies are solved every frame — free angles AND the
+  slide of an undriven prismatic Joint in the loop (the piston: give it no
+  slide, the Pin decides it; `examples/slider-crank`). A slider cannot turn a
+  crank through its dead point — model the crank off it if the slide drives.
 - `Contact(a, b, mode)` — a RULE for one pair in the collision check, wired
   into the Mechanism like a Pin: `expected` (meant to touch: a pin in its bush,
   a detent pressing on purpose — listed, never counted; "NEVER touches" if it

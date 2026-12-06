@@ -1,0 +1,622 @@
+{
+ "name": "slider-crank",
+ "nodes": [
+  {
+   "id": "t",
+   "type": "NumberSlider",
+   "params": {
+    "value": 0.15,
+    "_ui": {
+     "value": {
+      "min": 0,
+      "max": 1,
+      "step": 0.005
+     }
+    }
+   },
+   "position": [
+    80.0,
+    150.0
+   ],
+   "parent": null,
+   "title": "Tempo"
+  },
+  {
+   "id": "o",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    573.7210940482591
+   ],
+   "parent": null,
+   "title": "Albero"
+  },
+  {
+   "id": "p_crank",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 5,
+    "y": 0,
+    "z": 2
+   },
+   "position": [
+    470.0,
+    1207.7210940482591
+   ],
+   "parent": null
+  },
+  {
+   "id": "crank",
+   "type": "Box",
+   "params": {
+    "width": 20,
+    "height": 7,
+    "depth": 4
+   },
+   "position": [
+    800.0,
+    1521.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#c0504d",
+   "title": "Manovella"
+  },
+  {
+   "id": "p_rod",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 30,
+    "y": 0,
+    "z": 6
+   },
+   "position": [
+    470.0,
+    1701.7210940482591
+   ],
+   "parent": null
+  },
+  {
+   "id": "rod",
+   "type": "Box",
+   "params": {
+    "width": 46,
+    "height": 5,
+    "depth": 4
+   },
+   "position": [
+    800.0,
+    1978.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#d9a441",
+   "title": "Biella"
+  },
+  {
+   "id": "p_pis",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 56,
+    "y": 0,
+    "z": 6
+   },
+   "position": [
+    470.0,
+    256.72109404825915
+   ],
+   "parent": null
+  },
+  {
+   "id": "piston",
+   "type": "Box",
+   "params": {
+    "width": 12,
+    "height": 10,
+    "depth": 10
+   },
+   "position": [
+    800.0,
+    150.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#4cc9f0",
+   "title": "Pistone"
+  },
+  {
+   "id": "p_sl",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 62,
+    "y": 0,
+    "z": 6
+   },
+   "position": [
+    470.0,
+    890.7210940482591
+   ],
+   "parent": null
+  },
+  {
+   "id": "sleeve_o",
+   "type": "Box",
+   "params": {
+    "width": 28,
+    "height": 16,
+    "depth": 16
+   },
+   "position": [
+    800.0,
+    607.0
+   ],
+   "parent": null,
+   "preview": false
+  },
+  {
+   "id": "sleeve_i",
+   "type": "Box",
+   "params": {
+    "width": 30,
+    "height": 10.4,
+    "depth": 10.4
+   },
+   "position": [
+    800.0,
+    1064.0
+   ],
+   "parent": null,
+   "preview": false
+  },
+  {
+   "id": "sleeve",
+   "type": "Subtract",
+   "params": {},
+   "position": [
+    1100.0,
+    1067.1345122167922
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#8a8f98",
+   "title": "Canna (fissa)"
+  },
+  {
+   "id": "p_rodpiv",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 10,
+    "y": 0,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    2223.721094048259
+   ],
+   "parent": null,
+   "title": "Perno di manovella"
+  },
+  {
+   "id": "p_pin",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 50,
+    "y": 0,
+    "z": 6
+   },
+   "position": [
+    470.0,
+    2540.721094048259
+   ],
+   "parent": null,
+   "title": "Spinotto"
+  },
+  {
+   "id": "spin",
+   "type": "KeyframeMotion",
+   "params": {
+    "keys": "0:0, 2:360",
+    "interp": "linear"
+   },
+   "position": [
+    470.0,
+    1524.7210940482591
+   ],
+   "parent": null,
+   "title": "Un giro"
+  },
+  {
+   "id": "j_crank",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute",
+    "axis": "z"
+   },
+   "position": [
+    1100.0,
+    1244.1345122167922
+   ],
+   "parent": null,
+   "title": "Manovella"
+  },
+  {
+   "id": "j_rod",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute",
+    "axis": "z"
+   },
+   "position": [
+    1400.0,
+    1636.4514464431782
+   ],
+   "parent": null,
+   "title": "Biella"
+  },
+  {
+   "id": "j_pis",
+   "type": "Joint",
+   "params": {
+    "kind": "prismatic",
+    "axis": "x",
+    "slide_limits": "-21:1"
+   },
+   "position": [
+    1100.0,
+    430.1345122167923
+   ],
+   "parent": null,
+   "title": "Pistone"
+  },
+  {
+   "id": "j_sl",
+   "type": "Joint",
+   "params": {
+    "kind": "fixed",
+    "axis": "x"
+   },
+   "position": [
+    1400.0,
+    825.0952049355299
+   ],
+   "parent": null,
+   "title": "Canna"
+  },
+  {
+   "id": "pin",
+   "type": "Pin",
+   "params": {},
+   "position": [
+    1700.0,
+    1797.4525698839516
+   ],
+   "parent": null,
+   "title": "Spinotto"
+  },
+  {
+   "id": "gap",
+   "type": "Contact",
+   "params": {
+    "mode": "clearance",
+    "gap": 0.15
+   },
+   "position": [
+    1700.0,
+    1069.3315851452433
+   ],
+   "parent": null,
+   "title": "Pistone ↔ canna ≥ 0,15"
+  },
+  {
+   "id": "mech",
+   "type": "Mechanism",
+   "params": {
+    "t": 0.15,
+    "check": 120
+   },
+   "position": [
+    2016.8,
+    1189.1513988482175
+   ],
+   "parent": null,
+   "preview": true,
+   "title": "Biella-manovella"
+  },
+  {
+   "id": "rep",
+   "type": "Display",
+   "params": {},
+   "position": [
+    2316.8,
+    1264.1513988482175
+   ],
+   "parent": null,
+   "title": "Report"
+  },
+  {
+   "id": "glb",
+   "type": "ExportAnimation",
+   "params": {
+    "path": "slider-crank.glb"
+   },
+   "position": [
+    2316.8,
+    1459.1513988482175
+   ],
+   "parent": null,
+   "title": "Animazione"
+  },
+  {
+   "id": "note",
+   "type": "Note",
+   "params": {
+    "text": "Biella-manovella (PLAN_MECHANISM.md, punto 7c)\n\nSolo la manovella ha un moto. Il pistone è un giunto PRISMATICO senza driver: lo Spinotto (Pin) chiude l'anello e il Mechanism trova a ogni fotogramma sia l'angolo della biella sia lo scorrimento del pistone, s = r·cos θ + √(L² − r²·sin² θ) − (r + L). Il Contact chiede ≥ 0,15 mm tra pistone e canna; Export Animation scrive il .glb da mandare."
+   },
+   "position": [
+    470.0,
+    2018.7210940482591
+   ],
+   "parent": null,
+   "title": "Leggimi"
+  },
+  {
+   "id": "eye",
+   "type": "Contact",
+   "params": {
+    "mode": "expected",
+    "gap": 0
+   },
+   "position": [
+    1700.0,
+    1318.3315851452433
+   ],
+   "parent": null,
+   "title": "Biella nel pistone (occhio)"
+  }
+ ],
+ "connections": [
+  {
+   "id": "l1",
+   "from_node": "p_crank",
+   "from_socket": "point",
+   "to_node": "crank",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l2",
+   "from_node": "p_rod",
+   "from_socket": "point",
+   "to_node": "rod",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l3",
+   "from_node": "p_pis",
+   "from_socket": "point",
+   "to_node": "piston",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l4",
+   "from_node": "p_sl",
+   "from_socket": "point",
+   "to_node": "sleeve_o",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l5",
+   "from_node": "p_sl",
+   "from_socket": "point",
+   "to_node": "sleeve_i",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l6",
+   "from_node": "sleeve_o",
+   "from_socket": "result",
+   "to_node": "sleeve",
+   "to_socket": "a"
+  },
+  {
+   "id": "l7",
+   "from_node": "sleeve_i",
+   "from_socket": "result",
+   "to_node": "sleeve",
+   "to_socket": "b"
+  },
+  {
+   "id": "l8",
+   "from_node": "crank",
+   "from_socket": "result",
+   "to_node": "j_crank",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l9",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_crank",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l10",
+   "from_node": "spin",
+   "from_socket": "motion",
+   "to_node": "j_crank",
+   "to_socket": "turn"
+  },
+  {
+   "id": "l11",
+   "from_node": "rod",
+   "from_socket": "result",
+   "to_node": "j_rod",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l12",
+   "from_node": "p_rodpiv",
+   "from_socket": "point",
+   "to_node": "j_rod",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l13",
+   "from_node": "j_crank",
+   "from_socket": "joint",
+   "to_node": "j_rod",
+   "to_socket": "parent"
+  },
+  {
+   "id": "l14",
+   "from_node": "piston",
+   "from_socket": "result",
+   "to_node": "j_pis",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l15",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_pis",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l16",
+   "from_node": "sleeve",
+   "from_socket": "result",
+   "to_node": "j_sl",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l17",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_sl",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l18",
+   "from_node": "j_rod",
+   "from_socket": "joint",
+   "to_node": "pin",
+   "to_socket": "a"
+  },
+  {
+   "id": "l19",
+   "from_node": "j_pis",
+   "from_socket": "joint",
+   "to_node": "pin",
+   "to_socket": "b"
+  },
+  {
+   "id": "l20",
+   "from_node": "p_pin",
+   "from_socket": "point",
+   "to_node": "pin",
+   "to_socket": "at"
+  },
+  {
+   "id": "l21",
+   "from_node": "j_pis",
+   "from_socket": "joint",
+   "to_node": "gap",
+   "to_socket": "a"
+  },
+  {
+   "id": "l22",
+   "from_node": "j_sl",
+   "from_socket": "joint",
+   "to_node": "gap",
+   "to_socket": "b"
+  },
+  {
+   "id": "l23",
+   "from_node": "j_crank",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l24",
+   "from_node": "j_rod",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l25",
+   "from_node": "j_pis",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l26",
+   "from_node": "j_sl",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l27",
+   "from_node": "pin",
+   "from_socket": "pin",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l28",
+   "from_node": "gap",
+   "from_socket": "contact",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l29",
+   "from_node": "t",
+   "from_socket": "result",
+   "to_node": "mech",
+   "to_socket": "t"
+  },
+  {
+   "id": "l30",
+   "from_node": "mech",
+   "from_socket": "report",
+   "to_node": "rep",
+   "to_socket": "value"
+  },
+  {
+   "id": "l31",
+   "from_node": "mech",
+   "from_socket": "result",
+   "to_node": "glb",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l32",
+   "from_node": "j_rod",
+   "from_socket": "joint",
+   "to_node": "eye",
+   "to_socket": "a"
+  },
+  {
+   "id": "l33",
+   "from_node": "j_pis",
+   "from_socket": "joint",
+   "to_node": "eye",
+   "to_socket": "b"
+  },
+  {
+   "id": "l34",
+   "from_node": "eye",
+   "from_socket": "contact",
+   "to_node": "mech",
+   "to_socket": "joints"
+  }
+ ]
+}

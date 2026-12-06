@@ -686,3 +686,58 @@ def test_export_animation_takes_the_whole_list_and_writes_through_out():
     nd = catalog.get("ExportAnimation")
     assert nd.inputs[0].list_access                 # one file, not one per body
     assert "_export_glb_anim({shape}, _out({path}" in nd.code_template["algebra"]
+
+
+# --- point 7c: a prismatic joint inside a closed loop (slider-crank) -------------
+R_C, L_C = 10.0, 40.0
+
+
+def _slider_crank(keys="0:0, 1:360"):
+    crank = joint([_Shape()], "crank", _axis="z", _pivot=(0, 0, 0), _kind="revolute",
+                  _turn=turns(keys))
+    rod = joint([_Shape()], "rod", _axis="z", _pivot=(R_C, 0, 0), _parent=crank)
+    slider = joint([_Shape()], "slider", _axis="x", _pivot=(0, 0, 0), _kind="prismatic")
+    pin = NS["_pin"](rod, slider, (R_C + L_C, 0, 0))
+    return [crank, rod, slider, pin]
+
+
+def _stroke(th_deg):
+    th = math.radians(th_deg)
+    return R_C * math.cos(th) + math.sqrt(L_C ** 2 - (R_C * math.sin(th)) ** 2) - (R_C + L_C)
+
+
+def test_a_slider_in_a_pinned_loop_is_solved_like_a_slider_crank():
+    tr = solve(_slider_crank())["trace"]
+    k, c = tr["names"].index("slider"), tr["names"].index("crank")
+    for i in range(len(tr["times"])):
+        assert tr["slide"][k][i] == pytest.approx(_stroke(tr["turn"][c][i]), abs=1e-6), i
+    assert min(tr["slide"][k]) == pytest.approx(-2 * R_C, abs=1e-6)      # bottom dead centre
+    assert not tr["open"]
+
+
+def test_the_slider_keeps_its_branch_both_ways():
+    tr = solve(_slider_crank("0:0, 1:200, 2:-30"))["trace"]
+    k, c = tr["names"].index("slider"), tr["names"].index("crank")
+    worst = max(abs(tr["slide"][k][i] - _stroke(tr["turn"][c][i])) for i in range(len(tr["times"])))
+    assert worst < 1e-6
+
+
+def test_a_driven_slide_is_not_an_unknown():
+    """Drive the SLIDER and the crank follows: the slide is a driver, the
+    crank's turn is the unknown (an engine run backwards — a pump). Modelled
+    with the crank at 90°: at the dead point a slider cannot turn a crank (the
+    Jacobian is singular — that is the physics, not the solver)."""
+    x0 = math.sqrt(L_C ** 2 - R_C ** 2)
+    crank = joint([_Shape()], "crank", _axis="z", _pivot=(0, 0, 0), _kind="revolute")
+    rod = joint([_Shape()], "rod", _axis="z", _pivot=(0, R_C, 0), _parent=crank)
+    slider = joint([_Shape()], "slider", _axis="x", _pivot=(0, 0, 0), _kind="prismatic",
+                   _slide=turns("0:0, 1:10"))
+    pin = NS["_pin"](rod, slider, (x0, 0, 0))
+    tr = solve([crank, rod, slider, pin])["trace"]
+    k, c = tr["names"].index("slider"), tr["names"].index("crank")
+    for i in range(0, len(tr["times"]), 5):
+        th = math.radians(tr["turn"][c][i])
+        x = -R_C * math.sin(th) + math.sqrt(L_C ** 2 - (R_C * math.cos(th)) ** 2)
+        assert x - x0 == pytest.approx(tr["slide"][k][i], abs=1e-6)
+    assert tr["turn"][c][-1] < -10                    # it really turned
+    assert not tr["open"]

@@ -601,3 +601,20 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
   (6 corpi, 481 keyframe, 415 KB, 1,5 s) e su swing-pocket.
 - Non fatto: colori del nodo (il runtime non vede il grafo: tinta per corpo),
   morph/skin (non servono a corpi rigidi).
+
+## Registro del punto 7c — prismatici dentro gli anelli chiusi (2026-12-07)
+
+- `close_loops` aveva per incognite solo angoli. Ora anche lo SCORRIMENTO di
+  ogni giunto prismatico/libero dell'anello che nessuno decide (niente
+  driver, niente legge, niente Follower): il pistone di una biella-manovella,
+  un perno in un'asola. Stesso Levenberg-Marquardt, passo limitato per unità
+  (0,5 rad / 5 mm), partenza dal valore del fotogramma prima (`loop_slide`:
+  lo scorrimento non decide `S` all'inizio del fotogramma, che riparte da 0).
+- Verifiche contro la formula chiusa, s = r·cos θ + √(L² − r²·sin² θ) − (r+L):
+  un giro intero e un andata-e-ritorno (0 → 200° → −30°) entro 1e-6 mm, punto
+  morto inferiore −2r esatto. Al contrario (pattino guidato, manovella
+  incognita) idem — modellando la manovella a 90°: al punto morto il pattino
+  non può farla girare, lo jacobiano è singolare, ed è la fisica.
+- Esempio `slider-crank` (manovella, biella, pistone, canna + Contact ≥ 0,15 e
+  contatto atteso biella × pistone, Export Animation): a θ = 54° il report dà
+  −4,95 mm = la formula; biella a −11,7° nel mondo = asin(−r·sin θ/L).
