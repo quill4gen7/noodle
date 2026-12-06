@@ -636,7 +636,6 @@ its bush — or a CAD clash to fix), `LIMIT` (a driver/coupling held at its stop
 `PAST LIMIT` (a value carried through gears/pins beyond its stop: limit the
 driver), `CONFLICT` (two couplings disagree, a locked loop, a gear trying to
 turn a prismatic), `LOOP OPEN` (a pin that cannot close: a dead point).
-`report` into `Check == 0` = "no body pair collides while moving".
 
 To check a pose numerically: set `t` and `cad_measure` the bodies as
 `mech[k]` (one entry per shape, bodies in the order the report lists them). Keep `t` at the pose that
