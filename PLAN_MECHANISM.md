@@ -565,3 +565,21 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
   view-plates, view-plane, view-screen (né ora view-gap): la /view statica
   non carica. La correzione naturale (copiare `webui/*.js`) rompe 4 test che
   cercano i nomi nello script: va fatta insieme a quei test.
+
+## Registro del punto 7a — l'export non dipende dallo slider (2026-12-07)
+
+- Il caso: «il cursore delle pose muove il modello che si esporta per la
+  stampa: oggi va rimesso a 0 a mano». Ora il Mechanism ha `export pose`:
+  **`model`** (predefinito) = ogni corpo torna dove è stato modellato;
+  `at t` = la posa a schermo.
+- Un solo punto di passaggio, `_export_pose`, su TUTTE le uscite verso un
+  file: i nodi Export (STEP, STL, 3MF, glTF, Mesh), il ⬇ del risultato
+  (`export_graph`) e il 📦 bundle (`_BAKE_EPILOGUE`). Animate e Drop non
+  cambiano (esportano posati, come documentato).
+- Inversa ESATTA: il piano porta la posa cotta come gli stessi op del bake
+  (`at`: asse, gradi, traslazione), e l'export li applica al contrario —
+  non l'interpolazione dei keyframe, che a un t fra due fotogrammi non è la
+  posa calcolata. Verificato: braccio a 72° + figlio che ruota e scorre →
+  box del modello entro 1e-6, volume identico; corpo mesh idem.
+- Prova vera: bundle di `swing-pocket` a t = 0,25 → leva piatta (z fino a
+  10); con `at t` → z fino a 8,66 = 10·cos 30°. Stesso volume.

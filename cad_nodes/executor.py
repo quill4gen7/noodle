@@ -879,7 +879,7 @@ def export_graph(graph: Graph, workdir: Path, fmt: str = "step",
         f"if __result__ is None:\n"
         f"    raise RuntimeError('the graph has no final result (its last node is an "
         f"Export/Display node, or it failed) - use Everything visible (STEP+STL zip)')\n"
-        f"{func}(__result__, {str(out_path)!r})\n"
+        f"{func}(_export_pose(__result__), {str(out_path)!r})\n"
     )
     script_path.write_text(script)
 
@@ -899,7 +899,8 @@ _BAKE_EPILOGUE = """
 import sys as _sys, json as _json
 _sys.path.insert(0, {repo_root!r})
 from cad_nodes.bake import bake_previews as _bake
-_bake(__previews__, __result__, {outdir!r}, {labels!r})
+_bake({{_k: _export_pose(_v) for _k, _v in __previews__.items()}},
+      _export_pose(__result__), {outdir!r}, {labels!r})
 """
 
 

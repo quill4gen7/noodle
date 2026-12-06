@@ -3187,6 +3187,35 @@ def _plan_matrix(_plan, _tau):
     return M
 
 
+def _export_pose(_x):
+    \"\"\"What leaves the program for a FILE: a Mechanism body goes back to where it
+    was MODELLED (its `export pose`, default) — the slider moves the picture,
+    not the part you print. Everything else, Animate and Drop included, passes
+    through unchanged (they export posed at their t, as documented).\"\"\"
+    import numpy as _np
+    if isinstance(_x, (list, tuple)):
+        return type(_x)(_export_pose(i) for i in _x) if isinstance(_x, list) else \
+            tuple(_export_pose(i) for i in _x)
+    pl = getattr(_x, "_noodle_anim", None)
+    if not (isinstance(pl, dict) and pl.get("export") == "model" and pl.get("at")):
+        return _x
+    at = pl["at"]
+    tt, ax, deg = [float(v) for v in at["t"]], [float(v) for v in at["axis"]], float(at["deg"])
+    if _is_mesh(_x):
+        R = _quat_mat([*(_np.asarray(ax) * math.sin(math.radians(deg) / 2.0)),
+                       math.cos(math.radians(deg) / 2.0)])
+        M = _np.eye(4)
+        M[:3, :3] = R.T
+        M[:3, 3] = -R.T @ _np.asarray(tt)
+        return _x.transformed(M)
+    ops = []
+    if any(abs(v) > 1e-12 for v in tt):
+        ops.append(("t3", tuple(-v for v in tt)))
+    if abs(deg) > 1e-12:
+        ops.append(("r", (0.0, 0.0, 0.0), tuple(ax), -deg))
+    return _drop_apply(_x, _np.eye(3), _np.zeros(3), ops) if ops else _x.moved(Location())
+
+
 def _keys_plan_of(_x, _who, _what):
     pl = getattr(_x, "_noodle_anim", None)
     if isinstance(pl, dict) and pl.get("kind") == "keys" and pl.get("times"):
@@ -3477,7 +3506,7 @@ def _coupling_fn(_plan):
 
 
 def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
-               _check=120, _precision=0.02):
+               _check=120, _precision=0.02, _export="model"):
     \"\"\"Solve a mechanism on a clock and bake it.
 
     Every body turns (and slides) about an axis given in the rest pose; a body
@@ -4044,6 +4073,11 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 "quat": [[float(v) for v in _mat_quat(POS[tau][k][0])] for tau in times]}
         R, tt = PO_b[k]
         ax_, an_ = _axis_angle(_mat_quat(R))
+        # what an export takes away again (_export_pose): the EXACT baked pose,
+        # as the very ops below, so the part comes back as modelled to the bit
+        plan["export"] = "t" if str(_export or "model").lower() in ("t", "at t") else "model"
+        plan["at"] = {"axis": [float(v) for v in ax_], "deg": float(math.degrees(an_)),
+                      "t": [float(v) for v in tt]}
         ops = []
         if an_ > 1e-12:
             ops.append(("r", (0.0, 0.0, 0.0), tuple(ax_), math.degrees(an_)))
@@ -7446,7 +7480,8 @@ class Transpiler:
         vals = self._merge_inputs(node.id, ndef, self._param_values(node, ndef))
         args = ", ".join([f"[{vals.get('joints', '')}]", vals["t"],
                           vals["duration"], vals["hold"], vals["engage"],
-                          vals["check"], vals.get("precision", "0.02")])
+                          vals["check"], vals.get("precision", "0.02"),
+                          vals.get("export_pose", "'model'")])
         plan, rep, clash = var + "_plan", var + "_rep", var + "_clash"
         lines.append(f"{rep} = None")                # defined even if the body throws
         lines.append(f"{clash} = None")

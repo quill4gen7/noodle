@@ -1852,7 +1852,7 @@ register(NodeDef("ExportMesh", "mesh", "Export Mesh",
     inputs=[Socket("mesh", WIRE_MESH)],
     params=[Param("path", "str", "path", "output.stl", widget="input")],
     outputs=[],
-    code_template={"algebra": "_mesh_export({mesh}, _out({path}, {node_id!r}))"},
+    code_template={"algebra": "_mesh_export(_export_pose({mesh}), _out({path}, {node_id!r}))"},
     description="Write a mesh to STL/OBJ/PLY/3MF (the extension picks the format), "
                 "into the project's exports/ folder."))
 
@@ -2546,7 +2546,8 @@ register(NodeDef("Mechanism", "mechanism", "Mechanism",
             _i("check", 120, 0, 1000, label="collision frames (0 = off)",
                soft_max=300),
             _f("precision", 0.02, 0.001, 1.0, step=0.005,
-               label="contact precision mm", soft_max=0.2)],
+               label="contact precision mm", soft_max=0.2),
+            _choice("export_pose", "model", ["model", "at t"], label="export pose")],
     outputs=[Socket("result", WIRE_SOLID), Socket("report", WIRE_DATA),
              Socket("clash", WIRE_MESH)],
     gizmo={"kind": "timeline", "binds": ["t"], "anchor": "preview", "lock": ["t"]},
@@ -2570,6 +2571,10 @@ register(NodeDef("Mechanism", "mechanism", "Mechanism",
                 "how much (wire it into a Panel); `clash` is the overlap at the "
                 "current t, as a mesh to preview in red. Pairs that never move "
                 "relative to each other (a shaft through its own gear) are skipped. "
+                "`export pose`: what a FILE gets — `model` (default) puts every "
+                "body back where it was modelled, whatever `t` shows (Export "
+                "nodes, ⬇ and the 📦 bundle alike), so scrubbing the motion never "
+                "changes what you print; `at t` exports the pose on screen. "
                 "Contacts, collisions and gaps are measured on the bodies "
                 "tessellated to `contact precision` mm (a chord never strays "
                 "further from the true surface): keep it well under the smallest "
@@ -2675,21 +2680,21 @@ register(NodeDef("ExportSTEP", "export", "Export STEP",
     inputs=[Socket("shape", WIRE_SOLID)],
     params=[Param("path", "str", "path", "output.step", widget="input")],
     outputs=[],
-    code_template={"algebra": "export_step({shape}, _out({path}, {node_id!r}))"},
+    code_template={"algebra": "export_step(_export_pose({shape}), _out({path}, {node_id!r}))"},
     description="Write the shape to a STEP file (into the project's exports/ folder)."))
 
 register(NodeDef("ExportSTL", "export", "Export STL",
     inputs=[Socket("shape", WIRE_SOLID)],
     params=[Param("path", "str", "path", "output.stl", widget="input")],
     outputs=[],
-    code_template={"algebra": "export_stl({shape}, _out({path}, {node_id!r}))"},
+    code_template={"algebra": "export_stl(_export_pose({shape}), _out({path}, {node_id!r}))"},
     description="Write the shape to an STL file (into the project's exports/ folder)."))
 
 register(NodeDef("Export3MF", "export", "Export 3MF",
     inputs=[Socket("shape", WIRE_SOLID)],
     params=[Param("path", "str", "path", "output.3mf", widget="input")],
     outputs=[],
-    code_template={"algebra": "_export_3mf({shape}, _out({path}, {node_id!r}))"},
+    code_template={"algebra": "_export_3mf(_export_pose({shape}), _out({path}, {node_id!r}))"},
     description="Write the shape to a 3MF file (the modern 3D-printing format: "
                 "mesh + units in one file)."))
 
@@ -2697,7 +2702,7 @@ register(NodeDef("ExportGLTF", "export", "Export glTF",
     inputs=[Socket("shape", WIRE_SOLID)],
     params=[Param("path", "str", "path", "output.gltf", widget="input")],
     outputs=[],
-    code_template={"algebra": "export_gltf({shape}, _out({path}, {node_id!r}))"},
+    code_template={"algebra": "export_gltf(_export_pose({shape}), _out({path}, {node_id!r}))"},
     description="Write the shape to a glTF file (web/AR viewers, three.js)."))
 
 register(NodeDef("ExportSVG", "export", "Export SVG",

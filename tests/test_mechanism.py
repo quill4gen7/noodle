@@ -665,3 +665,17 @@ def test_a_follower_needs_a_range_from_itself_or_the_joint():
                 _slide=NS["_follower"](cam))
     with pytest.raises(ValueError, match="needs a range"):
         solve([tap])
+
+
+# --- export pose (the geometry is checked in test_mechanism_collide) ------------
+def test_every_file_writer_goes_through_export_pose():
+    from cad_nodes import catalog
+    from cad_nodes import executor
+    for t in ("ExportSTEP", "ExportSTL", "Export3MF", "ExportGLTF", "ExportMesh"):
+        assert "_export_pose(" in catalog.get(t).code_template["algebra"], t
+    assert "_export_pose(__result__)" in executor._BAKE_EPILOGUE
+    assert "_export_pose(_v)" in executor._BAKE_EPILOGUE
+    src = open(executor.__file__).read()
+    assert '{func}(_export_pose(__result__)' in src
+    mech = catalog.get("Mechanism")
+    assert [p.default for p in mech.params if p.name == "export_pose"] == ["model"]

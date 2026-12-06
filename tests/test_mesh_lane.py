@@ -89,7 +89,7 @@ def test_mesh_chain_emits_the_mesh_helpers():
     code = transpile(g)
     assert "_mesh_load('part.stl')" in code
     assert _calls(code, "_mesh_fix")
-    assert _calls(code, "_mesh_export")
+    assert "_mesh_export(_export_pose(__out_" in code   # a Mechanism body goes back to as-modelled
 
 
 def test_a_solid_wired_into_a_mesh_input_is_tessellated_at_the_boundary():

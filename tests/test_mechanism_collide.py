@@ -273,3 +273,44 @@ def test_the_clearance_series_is_signed_and_rides_the_first_body():
     assert r["mode"] == "clearance" and not r["fail"]
     assert r["min"][1] == pytest.approx(0.460, abs=2e-3)
     assert all(v is None or v > 0 for v in r["d"])
+
+
+# --- export pose: the slider moves the picture, not the part you print ---------
+EP = G["_export_pose"]
+
+
+def _bb(x):
+    b = x.bounding_box()
+    return [b.min.X, b.min.Y, b.min.Z, b.max.X, b.max.Y, b.max.Z]
+
+
+def test_a_mechanism_body_exports_as_modelled_whatever_t_shows():
+    arm = _joint([ARM], "arm", _axis="z", _kind="revolute", _turn=G["_keyframes"]("0:0, 1:120"))
+    slide = G["_joint"]([POST], _pivot=V(0, 0, 0), _parent=arm, _axis="x", _kind="prismatic",
+                        _slide=G["_keyframes"]("0:0, 1:7"), _id="s", _name="s")
+    out = G["_mechanism"]([arm, slide], 0.6, 0.0, 0.0, "clash", 0)
+    posed = out["bodies"]
+    assert _bb(posed[0]) != pytest.approx(_bb(ARM), abs=1e-3)        # it IS turned on screen
+    back = EP(posed)
+    assert isinstance(back, list) and len(back) == 2
+    assert _bb(back[0]) == pytest.approx(_bb(ARM), abs=1e-6)
+    assert _bb(back[1]) == pytest.approx(_bb(POST), abs=1e-6)        # child: turned AND slid
+    assert back[0].volume == pytest.approx(ARM.volume, rel=1e-9)
+
+
+def test_at_t_exports_the_pose_on_screen_and_other_plans_pass_through():
+    arm = _joint([ARM], "arm", _axis="z", _kind="revolute", _turn=G["_keyframes"]("0:0, 1:120"))
+    out = G["_mechanism"]([arm], 0.6, 0.0, 0.0, "clash", 0, 0.02, "at t")
+    assert EP(out["bodies"][0]) is out["bodies"][0]
+    plain = Box(1, 1, 1)
+    assert EP(plain) is plain
+    plain._noodle_anim = {"kind": "keys", "times": [0, 1]}             # an Animate: posed
+    assert EP(plain) is plain
+
+
+def test_a_mesh_body_exports_as_modelled_too():
+    m = G["_to_mesh"](ARM)
+    arm = _joint([m], "arm", _axis="z", _kind="revolute", _turn=G["_keyframes"]("0:0, 1:120"))
+    out = G["_mechanism"]([arm], 0.5, 0.0, 0.0, "clash", 0)
+    back = EP(out["bodies"][0])
+    assert back.tm.bounds.ravel().tolist() == pytest.approx(m.tm.bounds.ravel().tolist(), abs=1e-6)

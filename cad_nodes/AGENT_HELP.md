@@ -627,6 +627,10 @@ Nodes, category `mechanism`:
   on the real geometry. `toward max` with no spring in mind = "how far can it
   go" (the travel to contact). Report: `follower …: lo–hi (in contact N
   frames, free at its stop M)`, `JAMMED` if it overlaps even at the far end.
+- **Files are as MODELLED**: a Mechanism's `export pose` defaults to `model` —
+  Export nodes, ⬇ and the 📦 bundle write each body where it was modelled,
+  whatever `t` the slider shows; `at t` exports the pose on screen. Never
+  reset `t` to export, and never export through a copy of the parts.
 - **Show it, do not paste it**: `cad_snapshot` a graph with a Mechanism and send
   the `/view` link — the player has **⌇ Gioco**, the clearance of every checked
   pair along t (gap above zero, overlap depth below, declared clearances dashed,

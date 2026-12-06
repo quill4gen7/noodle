@@ -2470,7 +2470,9 @@ card; `POST /api/graph/{name}/export/bundle`; `api.export_all`; MCP `cad_export_
 exports what the viewport SHOWS, not `__result__`: every entry of `__previews__` (the
 one dict `Transpiler._previewed` fills) becomes `NN_<title>_<id>.step` + `.stl`, zipped
 with a `manifest.json`. Runtime in `cad_nodes/bake.py` (runs in the worker). It bakes the
-SAVED params — a Drop/Animate comes out posed at its slider's `t`, and a Drop's moving
+SAVED params — a Drop/Animate comes out posed at its slider's `t` (a Mechanism body
+does NOT: `_export_pose` puts it back as modelled unless its `export pose` is `at t`;
+every file writer — Export nodes, ⬇, the bundle — goes through it), and a Drop's moving
 container (`_noodle_extra`) gets its own `_container` pair. What a format cannot hold
 is recorded in the manifest (`skipped`), never raised: a mesh-lane node has no B-Rep, so
 STL only (MeshToSolid is the explicit, slow bridge — §5c); a curve gets STEP only;
