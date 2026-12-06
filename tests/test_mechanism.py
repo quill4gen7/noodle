@@ -642,3 +642,26 @@ def test_man_stats_volume_area_centroid_and_thin_slab_depth():
     assert area == pytest.approx(2 * 100 + 4 * 5)
     assert list(cen) == pytest.approx([7.0, 0.0, 1.25])
     assert 2 * vol / area == pytest.approx(0.5, rel=0.1)
+
+
+# --- phase 4: Follower (the solving is in test_mechanism_collide, it needs geometry)
+def test_follower_plans_are_checked_when_built():
+    cam = joint([_Shape()], "cam", _axis="z", _pivot=(0, 0, 0))
+    f = NS["_follower"]
+    p = f(cam, "max", "0:90", 0.01)
+    assert p["kind"] == "follower" and p["range"] == (0.0, 90.0) and p["toward"] == "max"
+    assert f(cam)["range"] is None                    # the joint's limits, later
+    with pytest.raises(ValueError, match="takes the Joint"):
+        f(None)
+    with pytest.raises(ValueError, match="min or max"):
+        f(cam, "up")
+    with pytest.raises(ValueError, match="both ends"):
+        f(cam, "min", ":5")
+
+
+def test_a_follower_needs_a_range_from_itself_or_the_joint():
+    cam = joint([_Shape()], "cam", _axis="z", _pivot=(0, 0, 0))
+    tap = joint([_Shape()], "tap", _axis="x", _pivot=(0, 0, 0), _kind="prismatic",
+                _slide=NS["_follower"](cam))
+    with pytest.raises(ValueError, match="needs a range"):
+        solve([tap])

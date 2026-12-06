@@ -1,0 +1,396 @@
+{
+ "name": "cam-follower",
+ "nodes": [
+  {
+   "id": "t",
+   "type": "NumberSlider",
+   "params": {
+    "value": 0.25,
+    "_ui": {
+     "value": {
+      "min": 0,
+      "max": 1,
+      "step": 0.005
+     }
+    }
+   },
+   "position": [
+    80.0,
+    150.0
+   ],
+   "parent": null,
+   "title": "Tempo"
+  },
+  {
+   "id": "p_cam",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 3,
+    "y": 0,
+    "z": 2
+   },
+   "position": [
+    470.0,
+    467.0
+   ],
+   "parent": null
+  },
+  {
+   "id": "cam",
+   "type": "Cylinder",
+   "params": {
+    "radius": 10,
+    "height": 4
+   },
+   "position": [
+    800.0,
+    643.4912710542995
+   ],
+   "parent": null,
+   "color": "#c0504d",
+   "title": "Camma eccentrica (e = 3)"
+  },
+  {
+   "id": "p_tap",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 19,
+    "y": 0,
+    "z": 2
+   },
+   "position": [
+    470.0,
+    150.0
+   ],
+   "parent": null
+  },
+  {
+   "id": "tap",
+   "type": "Box",
+   "params": {
+    "width": 10,
+    "height": 12,
+    "depth": 4
+   },
+   "position": [
+    800.0,
+    186.49127105429957
+   ],
+   "parent": null,
+   "color": "#d9a441",
+   "title": "Punteria"
+  },
+  {
+   "id": "p_gd",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 19,
+    "y": 0,
+    "z": -1.8
+   },
+   "position": [
+    470.0,
+    1278.0
+   ],
+   "parent": null
+  },
+  {
+   "id": "guide",
+   "type": "Box",
+   "params": {
+    "width": 24,
+    "height": 20,
+    "depth": 3
+   },
+   "position": [
+    800.0,
+    1135.0850210542997
+   ],
+   "parent": null,
+   "color": "#8a8f98",
+   "title": "Guida (fissa)"
+  },
+  {
+   "id": "o",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    784.0
+   ],
+   "parent": null,
+   "title": "Asse camma"
+  },
+  {
+   "id": "spin",
+   "type": "KeyframeMotion",
+   "params": {
+    "keys": "0:0, 4:360",
+    "interp": "linear"
+   },
+   "position": [
+    470.0,
+    1101.0
+   ],
+   "parent": null,
+   "title": "Giro camma"
+  },
+  {
+   "id": "j_cam",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute",
+    "axis": "z"
+   },
+   "position": [
+    1100.0,
+    431.6351033664847
+   ],
+   "parent": null,
+   "title": "Camma"
+  },
+  {
+   "id": "j_guide",
+   "type": "Joint",
+   "params": {
+    "kind": "fixed",
+    "axis": "z"
+   },
+   "position": [
+    1100.0,
+    1068.6351033664846
+   ],
+   "parent": null,
+   "title": "Guida"
+  },
+  {
+   "id": "fol",
+   "type": "Follower",
+   "params": {
+    "toward": "min",
+    "range": "-12:2",
+    "tol": 0.001
+   },
+   "position": [
+    1400.0,
+    727.4659727789906
+   ],
+   "parent": null,
+   "title": "Molla verso la camma"
+  },
+  {
+   "id": "j_tap",
+   "type": "Joint",
+   "params": {
+    "kind": "prismatic",
+    "axis": "x"
+   },
+   "position": [
+    1700.0,
+    435.5256857825668
+   ],
+   "parent": null,
+   "title": "Punteria"
+  },
+  {
+   "id": "gap",
+   "type": "Contact",
+   "params": {
+    "mode": "clearance",
+    "gap": 0.2
+   },
+   "position": [
+    1400.0,
+    956.4659727789906
+   ],
+   "parent": null,
+   "title": "Camma ↔ guida ≥ 0,2"
+  },
+  {
+   "id": "mech",
+   "type": "Mechanism",
+   "params": {
+    "t": 0.25,
+    "check": 120,
+    "precision": 0.01
+   },
+   "position": [
+    2000.0,
+    716.1693791675376
+   ],
+   "parent": null,
+   "preview": true,
+   "title": "Camma e punteria"
+  },
+  {
+   "id": "rep",
+   "type": "Display",
+   "params": {},
+   "position": [
+    2300.0,
+    873.1693791675376
+   ],
+   "parent": null,
+   "title": "Report"
+  },
+  {
+   "id": "note",
+   "type": "Note",
+   "params": {
+    "text": "Camma e punteria (PLAN_MECHANISM.md, Fase 2 punto 4)\n\nLa punteria non ha un moto suo: un Follower la spinge verso la camma (toward min, come una molla) e la ferma dove la tocca, a ogni fotogramma, sulla geometria vera. Il suo scorrimento esce s = e·(cos θ − 1) − 1 senza averlo scritto da nessuna parte. Il contatto camma ↔ punteria è atteso da solo; il Contact chiede che la camma resti a 0,2 mm dalla guida."
+   },
+   "position": [
+    470.0,
+    1595.0
+   ],
+   "parent": null,
+   "title": "Leggimi"
+  }
+ ],
+ "connections": [
+  {
+   "id": "l1",
+   "from_node": "p_cam",
+   "from_socket": "point",
+   "to_node": "cam",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l2",
+   "from_node": "p_tap",
+   "from_socket": "point",
+   "to_node": "tap",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l3",
+   "from_node": "p_gd",
+   "from_socket": "point",
+   "to_node": "guide",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l4",
+   "from_node": "cam",
+   "from_socket": "result",
+   "to_node": "j_cam",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l5",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_cam",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l6",
+   "from_node": "spin",
+   "from_socket": "motion",
+   "to_node": "j_cam",
+   "to_socket": "turn"
+  },
+  {
+   "id": "l7",
+   "from_node": "guide",
+   "from_socket": "result",
+   "to_node": "j_guide",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l8",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_guide",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l9",
+   "from_node": "tap",
+   "from_socket": "result",
+   "to_node": "j_tap",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l10",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_tap",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l11",
+   "from_node": "j_cam",
+   "from_socket": "joint",
+   "to_node": "fol",
+   "to_socket": "against"
+  },
+  {
+   "id": "l12",
+   "from_node": "fol",
+   "from_socket": "motion",
+   "to_node": "j_tap",
+   "to_socket": "slide"
+  },
+  {
+   "id": "l13",
+   "from_node": "j_cam",
+   "from_socket": "joint",
+   "to_node": "gap",
+   "to_socket": "a"
+  },
+  {
+   "id": "l14",
+   "from_node": "j_guide",
+   "from_socket": "joint",
+   "to_node": "gap",
+   "to_socket": "b"
+  },
+  {
+   "id": "l15",
+   "from_node": "j_cam",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l16",
+   "from_node": "j_guide",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l17",
+   "from_node": "j_tap",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l18",
+   "from_node": "gap",
+   "from_socket": "contact",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l19",
+   "from_node": "t",
+   "from_socket": "result",
+   "to_node": "mech",
+   "to_socket": "t"
+  },
+  {
+   "id": "l20",
+   "from_node": "mech",
+   "from_socket": "report",
+   "to_node": "rep",
+   "to_socket": "value"
+  }
+ ]
+}

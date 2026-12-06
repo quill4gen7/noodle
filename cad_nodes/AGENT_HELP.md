@@ -620,6 +620,13 @@ Nodes, category `mechanism`:
   asind… take DEGREES; `sin cos…` are radians.** Or `table` `0:0, 30:1.2, 90:4.7`
   (a cam; or wire `xs`/`ys` lists computed in a CodeBlock). No source = a
   function of time. Use this instead of approximating with a fake pivot.
+- `Follower(against)` — a value decided by CONTACT, wired into `turn`/`slide`
+  like a Keyframes: a spring pushes it `toward` min|max of `range` (empty =
+  the joint's limits) and it stops where its body touches `against`'s — a cam
+  follower, a free half held on a rib, a latch on its ramp — solved per frame
+  on the real geometry. `toward max` with no spring in mind = "how far can it
+  go" (the travel to contact). Report: `follower …: lo–hi (in contact N
+  frames, free at its stop M)`, `JAMMED` if it overlaps even at the far end.
 - `follows` + `ratio` on a Joint: linear turn coupling (belt, splined cluster,
   reversal). `SpurGear`s on different Joints find their mesh from geometry.
 - `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
@@ -634,6 +641,9 @@ Nodes, category `mechanism`:
   sources and followed joints join by themselves. `result` = the bodies posed
   at `t` (a Scene: the editor scrubs it at 60 fps, /view plays it with ▶);
   `report` → a Panel/Display; `clash` = the overlap at `t` as a mesh.
+  `contact precision` (mm, default 0.02): bodies are meshed to this ABSOLUTE
+  chordal tolerance for contacts, collisions and gaps — keep it well under the
+  smallest gap you check (0.01 for a 0.2 mm print-in-place clearance).
 
 Read the `report`: drivers, `coupling:` lines, angles and slides at t, then
 the collision check over `check` sampled frames:
@@ -655,7 +665,9 @@ To check a pose numerically: set `t` and `cad_measure` the bodies as
 `mech[k]` (one entry per shape, bodies in the order the report lists them). Keep `t` at the pose that
 should be exported (the assembled one) — the bodies are posed at `t`.
 
-Examples: `hinge-slide` (a folding half that turns about the hinge AND slides
+Examples: `cam-follower` (an eccentric cam and a spring-loaded tappet: the
+tappet's motion comes out of the contact, s = e·(cos θ − 1) − 1 to 0.002 mm),
+`hinge-slide` (a folding half that turns about the hinge AND slides
 4.7·sin θ along its own axis — Coupling + parent), `gearbox-2-speed` (gears
 that mesh by geometry, shifting).
 

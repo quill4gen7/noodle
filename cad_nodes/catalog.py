@@ -2449,6 +2449,34 @@ register(NodeDef("Pin", "mechanism", "Pin",
                 "with the Joints. When a pin cannot close (a dead point, a link too "
                 "short, a driver past the linkage's range) the report says where."))
 
+register(NodeDef("Follower", "mechanism", "Follower",
+    aliases=["seguace", "punteria", "cam follower", "molla", "spring",
+             "contatto", "contact", "push", "spinta", "fino al contatto",
+             "travel to contact", "corsa", "latch", "scatto", "detent"],
+    inputs=[Socket("against", WIRE_DATA)],
+    params=[_choice("toward", "min", ["min", "max"], label="spring pushes toward"),
+            Param("range", "str", "range  lo:hi (empty = joint limits)", "",
+                  widget="input"),
+            _f("tol", 0.001, 0.00001, 1.0, step=0.001, label="tolerance")],
+    outputs=_data("motion"),
+    code_template={"algebra": "_follower({against}, {toward}, {range}, {tol}, "
+                              "{node_id!r}, {joint_name})"},
+    description="A value decided by CONTACT. Wire it into a Joint's `turn` "
+                "(degrees) or `slide` (mm) where a Keyframes would go, and the "
+                "Joint wired into `against` as what stops it. Every frame a "
+                "spring pushes the value toward the `min` or `max` of `range` "
+                "(empty = that joint's limits) and it stops where its body "
+                "TOUCHES the other: a cam follower riding its cam, a free half held "
+                "against a rib by a spring, a latch climbing its ramp. It is solved "
+                "on the real geometry by bisection to `tolerance`, always on the "
+                "clear side. With no spring in mind it answers \"how far can it go\": "
+                "toward max = the travel until contact. The report says the range "
+                "it covered, how many frames it was in contact or resting at its "
+                "stop, and JAMMED when it overlaps even at the far end. The pair "
+                "is an expected contact in the collision check by itself. Solved "
+                "after the drivers, couplings and pins of the frame: a Coupling "
+                "cannot read a Follower's value."))
+
 register(NodeDef("Contact", "mechanism", "Contact",
     aliases=["contatto", "clearance", "gioco", "gap", "interferenza attesa",
              "expected contact", "ignore pair", "ignora coppia", "contact set",
@@ -2488,7 +2516,9 @@ register(NodeDef("Mechanism", "mechanism", "Mechanism",
             _choice("engage", "clash", ["clash", "snap"],
                     label="engaging while moving"),
             _i("check", 120, 0, 1000, label="collision frames (0 = off)",
-               soft_max=300)],
+               soft_max=300),
+            _f("precision", 0.02, 0.001, 1.0, step=0.005,
+               label="contact precision mm", soft_max=0.2)],
     outputs=[Socket("result", WIRE_SOLID), Socket("report", WIRE_DATA),
              Socket("clash", WIRE_MESH)],
     gizmo={"kind": "timeline", "binds": ["t"], "anchor": "preview", "lock": ["t"]},
@@ -2512,6 +2542,10 @@ register(NodeDef("Mechanism", "mechanism", "Mechanism",
                 "how much (wire it into a Panel); `clash` is the overlap at the "
                 "current t, as a mesh to preview in red. Pairs that never move "
                 "relative to each other (a shaft through its own gear) are skipped. "
+                "Contacts, collisions and gaps are measured on the bodies "
+                "tessellated to `contact precision` mm (a chord never strays "
+                "further from the true surface): keep it well under the smallest "
+                "gap you care about. "
                 "This is kinematics: no inertia, no friction, no torque — what "
                 "follows is decided by the couplings, never by contact."))
 

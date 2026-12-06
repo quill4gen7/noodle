@@ -3174,6 +3174,29 @@ def _pin(_a, _b=None, _at=None, _id=None):
             "at": [float(p.X), float(p.Y), float(p.Z)]}
 
 
+def _follower(_against, _toward="min", _range="", _tol=0.001, _id=None, _name=None):
+    \"\"\"A value decided by CONTACT: a spring pushes the joint toward `_toward`
+    (min or max of `_range`), and it stops where its body touches `_against`'s.
+    Wired into a Joint's `turn` (degrees) or `slide` (mm) like a Keyframes —
+    a cam follower, a latch riding a ramp, a free half held against a rib; with
+    no spring at all it is the TRAVEL to contact ("how far can it open").
+    Solved per frame on the real geometry (manifold3d), by bisection.\"\"\"
+    name = str(_name or _id or "follower")
+    if not (isinstance(_against, dict) and _against.get("_noodle_joint")):
+        raise ValueError("%s: `against` takes the Joint whose body stops it" % name)
+    toward = str(_toward or "min").lower()
+    if toward not in ("min", "max"):
+        raise ValueError("%s: toward is min or max" % name)
+    rng = _limits(_range, name, "range") if str(_range or "").strip() else None
+    if rng is not None and (rng[0] is None or rng[1] is None):
+        raise ValueError("%s: the range needs both ends (`lo:hi`)" % name)
+    tol = float(_tol or 0.001)
+    if tol <= 0:
+        raise ValueError("%s: tol must be > 0" % name)
+    return {"kind": "follower", "id": _id, "name": name, "against": _against,
+            "toward": toward, "range": rng, "tol": tol}
+
+
 def _contact(_a, _b, _mode="expected", _gap=0.3, _id=None, _name=None):
     \"\"\"A RULE for one pair of bodies in a Mechanism's collision check, wired in
     like a Pin. `expected`: they are MEANT to touch (a pin in its bush, a TPU
@@ -3195,6 +3218,24 @@ def _contact(_a, _b, _mode="expected", _gap=0.3, _id=None, _name=None):
         raise ValueError("%s: a clearance needs a gap > 0 mm" % name)
     return {"_noodle_contact": True, "id": _id, "name": name, "a": _a, "b": _b,
             "mode": mode, "gap": gap}
+
+
+def _tess_abs(_x, _tol):
+    \"\"\"Tessellate a B-Rep to an ABSOLUTE chordal deviation of `_tol` mm.
+
+    build123d's tessellate() meshes with BRepMesh in RELATIVE mode (deflection
+    scaled by each edge's size): asked for 0.02 on a Ø20 cylinder it gave a
+    0.028 mm sagitta, and asked for 0.005 still 0.024. Measured contact and
+    clearance need millimetres, so mesh a COPY absolutely first — tessellate()
+    then reuses that triangulation. The copy matters: the input may be the memo
+    cache's own shape, and its triangulation is shared with every preview.\"\"\"
+    import copy as _copy
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    sc = _copy.deepcopy(_x)
+    BRepMesh_IncrementalMesh(sc.wrapped, float(_tol), False, 0.5, True)
+    verts, tris = sc.tessellate(float(_tol), 0.5)
+    return Mesh(_tm().Trimesh(vertices=[[v.X, v.Y, v.Z] for v in verts],
+                              faces=[list(t) for t in tris], process=True))
 
 
 def _man_stats(_x):
@@ -3341,7 +3382,7 @@ def _coupling_fn(_plan):
 
 
 def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
-               _check=120):
+               _check=120, _precision=0.02):
     \"\"\"Solve a mechanism on a clock and bake it.
 
     Every body turns (and slides) about an axis given in the rest pose; a body
@@ -3399,6 +3440,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
             if (isinstance(pl_, dict) and pl_.get("kind") == "coupling"
                     and pl_.get("source") is not None):
                 stack.append(pl_["source"])
+            if isinstance(pl_, dict) and pl_.get("kind") == "follower":
+                stack.append(pl_["against"])
     if not J:
         return {"bodies": [], "report": "Mechanism: no joints wired.", "clash": None,
                 "trace": {}}
@@ -3432,9 +3475,21 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     # (a Coupling with a source, and the pitch of a screw). (target k, target
     # dof, source k or None, source dof, f(x, t), label)
     LAWS = []
+    FOL = []          # (k, dof, against k, toward, lo, hi, tol, name)
     for k, j in enumerate(J):
         for w_ in ("turn", "slide"):
             pl_ = j.get(w_)
+            if isinstance(pl_, dict) and pl_.get("kind") == "follower":
+                rng = pl_["range"] or j.get("limits", {}).get(w_)
+                if not rng or rng[0] is None or rng[1] is None:
+                    raise ValueError("%s: a Follower needs a range — set it on the "
+                                     "Follower or as the joint's %s limits"
+                                     % (j["name"], w_))
+                FOL.append((k, w_, ix(pl_["against"]), pl_["toward"],
+                            float(rng[0]), float(rng[1]), pl_["tol"], pl_["name"]))
+                j = dict(j)
+                j[w_] = None
+                continue
             if (isinstance(pl_, dict) and pl_.get("kind") == "coupling"
                     and pl_.get("source") is not None):
                 sk_ = ix(pl_["source"])
@@ -3510,6 +3565,85 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     for li in range(len(LAWS)):
         lvisit(li)
     LAWT = {L[0] for L in LAWS if L[1] == "turn"}     # turns a law will decide
+    LAWT |= {F[0] for F in FOL if F[1] == "turn"}     # ... or a contact will
+    # Bodies as manifolds for contact and collisions, tessellated to an ABSOLUTE
+    # chordal tolerance (`_precision` mm). The mesh lane's default is 0.5% of the
+    # part's diagonal — 0.75 mm on a 150 mm phone, which would swallow a 0.3 mm
+    # print-in-place gap whole.
+    PREC = max(float(_precision or 0.02), 1e-4)
+    _man_cache = {}
+
+    def body_man(k_, who):
+        if k_ not in _man_cache:
+            parts_ = [_to_manifold(s_ if _is_mesh(s_) else _tess_abs(s_, PREC), who)
+                      for s_ in J[k_]["shapes"]]
+            _man_cache[k_] = (parts_[0] if len(parts_) == 1 else
+                              _mf().Manifold.batch_boolean(parts_, _mf().OpType.Add))
+        return _man_cache[k_]
+    FMAN = {}
+    for F in FOL:
+        for k_ in (F[0], F[2]):
+            FMAN[k_] = body_man(k_, "a Follower")
+    fol_prev = {}
+    fol_state = {}            # (k, dof) -> [(tau, value, "contact"|"free"|"jammed")]
+
+    def follow(F, tau):
+        \"\"\"Where the spring leaves it: start from the value of the frame before
+        (the far end of the range on the first frame), then either MOVE toward
+        `toward` until the body first touches the other one, or — if the other
+        body has come into it (a cam rising) — be PUSHED BACK until clear. Steps
+        are at most 1/100 of the range, so the path is followed and an obstacle
+        is not jumped over; the contact itself is bisected to `tol`, always on
+        the clear side.\"\"\"
+        k, which, a, toward, lo, hi, tol, _nm = F
+
+        def clear(v):
+            if which == "turn":
+                TH[k] = math.radians(v)
+            else:
+                S[k] = v
+            PO = poses(TH, S)
+            mk = FMAN[k].transform(_np.hstack([PO[k][0], PO[k][1][:, None]]))
+            ma = FMAN[a].transform(_np.hstack([PO[a][0], PO[a][1][:, None]]))
+            return (mk ^ ma).volume() <= 1e-6
+        sgn = -1.0 if toward == "min" else 1.0           # direction of the spring
+        goal, back = (lo, hi) if toward == "min" else (hi, lo)
+        v0 = fol_prev.get((k, which), back)
+        cap = (hi - lo) / 100.0
+
+        def march(v_from, v_to, want_clear):
+            # first v from v_from toward v_to where clear(v) == want_clear, or None
+            d = 1.0 if v_to > v_from else -1.0
+            step_, v = min(max(tol * 4.0, cap / 64.0), cap), v_from
+            while (v_to - v) * d > 0:
+                nv = v + d * step_
+                if (v_to - nv) * d < 0:
+                    nv = v_to
+                if clear(nv) == want_clear:
+                    lo_, hi_ = v, nv                       # bracket, then bisect
+                    while abs(hi_ - lo_) > tol:
+                        mid = 0.5 * (lo_ + hi_)
+                        if clear(mid) == want_clear:
+                            hi_ = mid
+                        else:
+                            lo_ = mid
+                    return lo_ if not want_clear else hi_
+                v = nv
+                step_ = min(step_ * 2.0, cap)
+            return None
+        if clear(v0):
+            hit = march(v0, goal, False)                   # free: go until it touches
+            v, st = (goal, "free") if hit is None else (hit, "contact")
+        else:
+            out_ = march(v0, back, True)                   # inside: pushed back out
+            v, st = (back, "jammed") if out_ is None else (out_, "contact")
+        if which == "turn":
+            TH[k] = math.radians(v)
+        else:
+            S[k] = v
+        fol_prev[(k, which)] = v
+        fol_state.setdefault((k, which), []).append((tau, v, st))
+        return k if which == "turn" else None
 
     follow_edges = []
     for k, j in enumerate(J):
@@ -3778,6 +3912,11 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         _n, rest_ = laws(final=True)      # sources nothing decided keep their value
         if rest_:
             propagate(rest_, pairs, done, new, first, tau)
+        for F in FOL:                     # last: they read everyone's pose
+            kk = follow(F, tau)
+            if kk is not None and kk not in done:
+                done.add(kk)
+                propagate([kk], pairs, done, new, first, tau)
         for k in range(nb):               # a TRANSMITTED value cannot be stopped
             for which, val in (("turn", math.degrees(TH[k])), ("slide", S[k])):
                 lim = LIM[k].get(which)
@@ -3836,28 +3975,24 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     clash_mesh = None
     n_chk = int(_check or 0)
     hits, skipped, sample, rest = {}, [], [], {}
-    gaps, peaks, first, gap_min = {}, {}, None, {}
+    gaps, peaks, first, gap_min, touch = {}, {}, None, {}, {}
     WIN = 1.0                      # mm: an undeclared pair's "closest approach"
     RULE = {}                      # (a, b) sorted -> the Contact declared on it
     for r_ in RULES:
         a_, b_ = sorted((ix(r_["a"]), ix(r_["b"])))
         RULE[(a_, b_)] = r_
+    for F in FOL:            # touching is the POINT of a follower: expected
+        a_, b_ = sorted((F[0], F[2]))
+        RULE.setdefault((a_, b_), {"mode": "expected", "gap": 0.0,
+                                   "name": F[7] + " (follower)"})
     counted, cl_fail = {}, {}
     if n_chk > 0 and nb > 1:
         mf = _mf()
         MAN = [None] * nb
         for k, j in enumerate(J):
-            parts = []
-            for s in j["shapes"]:
-                try:
-                    parts.append(_to_manifold(s))
-                except Exception:
-                    parts = None
-                    break
-            if parts:
-                MAN[k] = parts[0] if len(parts) == 1 else mf.Manifold.batch_boolean(
-                    parts, mf.OpType.Add)
-            else:
+            try:
+                MAN[k] = body_man(k, "the collision check")
+            except Exception:
                 skipped.append(j["name"])
         m = min(n_chk, n_fr)
         sample = sorted({times[round(i * n_fr / max(1, m))] for i in range(m + 1)})
@@ -3946,9 +4081,13 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 if v > 1e-3:
                     hits.setdefault((a, b), []).append((tau, v))
                     continue
-                if rule is not None and rule["mode"] == "expected":
-                    continue
                 g = float(ma.min_gap(mb, win))
+                if rule is not None and rule["mode"] == "expected":
+                    # touching without overlapping IS contact — a Follower
+                    # stops on the clear side of it by design
+                    if g <= PREC:
+                        touch.setdefault((a, b), []).append((tau, g))
+                    continue
                 if g < win - 1e-9:
                     gaps.setdefault((a, b), []).append((tau, g))
         # what counts: undeclared pairs that collide only because of the motion,
@@ -4066,6 +4205,25 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     lines.append("drivers: " + (", ".join(drv) if drv else "none — nothing will move"))
     for li in LAW_ORDER:
         lines.append("coupling: " + LAWS[li][5])
+    for F in FOL:
+        k, which, a, toward, lo, hi, tol, fnm = F
+        tset = set(times)
+        hs = [h for h in fol_state.get((k, which), []) if h[0] in tset]
+        unit = "°" if which == "turn" else " mm"
+        vs = [h[1] for h in hs] or [0.0]
+        nc = sum(1 for h in hs if h[2] == "contact")
+        nf = sum(1 for h in hs if h[2] == "free")
+        jam = [h for h in hs if h[2] == "jammed"]
+        lines.append("follower %s.%s pushed toward %s against %s: %.3f–%.3f%s "
+                     "(in contact %d frames, free at its stop %d)"
+                     % (J[k]["name"], which, toward, J[a]["name"], min(vs), max(vs),
+                        unit, nc, nf))
+        if jam:
+            lines.append("JAMMED %s.%s t %.3f–%.3f, %d frames — it overlaps %s even "
+                         "at the far end of its range (%g:%g): widen the range or "
+                         "the geometry is wrong" % (J[k]["name"], which,
+                                                    jam[0][0] / Ttot, jam[-1][0] / Ttot,
+                                                    len(jam), J[a]["name"], lo, hi))
 
     def _span(hs):
         return "t %.3f–%.3f" % (hs[0][0] / Ttot, hs[-1][0] / Ttot)
@@ -4153,10 +4311,13 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 lines.append("ignored: %s × %s (%s)" % (nm(a), nm(b), rule["name"]))
             elif rule["mode"] == "expected":
                 hs = hits.get(ab, [])
-                if hs:
-                    lines.append("expected contact %s × %s: touching %d of %d frames, up to "
-                                 "%.2f mm³%s" % (nm(a), nm(b), len(hs), len(sample),
-                                                 max(h[1] for h in hs), where(ab)))
+                ts = touch.get(ab, [])
+                if hs or ts:
+                    lines.append("expected contact %s × %s: touching %d of %d frames%s"
+                                 % (nm(a), nm(b), len(hs) + len(ts), len(sample),
+                                    (", overlap up to %.2f mm³%s" % (max(h[1] for h in hs),
+                                                                    where(ab))) if hs
+                                    else " (surface to surface, within %.3f mm)" % PREC))
                 else:
                     lines.append("expected contact %s × %s: NEVER touches — check the "
                                  "declaration or the geometry" % (nm(a), nm(b)))
@@ -4205,6 +4366,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     # or a test reads instead of decoding quaternions out of the keys plans.
     trace = {"names": [j["name"] for j in J], "times": times,
              "couplings": [LAWS[li][5] for li in LAW_ORDER],
+             "followers": {"%s|%s" % (J[F[0]]["name"], F[1]): fol_state.get((F[0], F[1]), [])
+                           for F in FOL},
              "limit_hold": {"%s|%s" % (nm(k), w): hs for (k, w), hs in lim_hold.items()},
              "limit_past": {"%s|%s" % (nm(k), w): hs for (k, w), hs in lim_past.items()},
              "turn": [[math.degrees(rec[tau][0][k]) for tau in times] for k in range(nb)],
@@ -7139,7 +7302,7 @@ class Transpiler:
         vals = self._merge_inputs(node.id, ndef, self._param_values(node, ndef))
         args = ", ".join([f"[{vals.get('joints', '')}]", vals["t"],
                           vals["duration"], vals["hold"], vals["engage"],
-                          vals["check"]])
+                          vals["check"], vals.get("precision", "0.02")])
         plan, rep, clash = var + "_plan", var + "_rep", var + "_clash"
         lines.append(f"{rep} = None")                # defined even if the body throws
         lines.append(f"{clash} = None")
@@ -7349,7 +7512,7 @@ class Transpiler:
         # Joint: which node DREW each shape of the body, for the same reason as a
         # Drop's container — the viewer gives each piece of the Mechanism's scene
         # its own colour and finish from it (body.owner).
-        if node.type in ("Coupling", "Contact"):
+        if node.type in ("Coupling", "Contact", "Follower"):
             subs["joint_name"] = repr(getattr(node, "title", None) or node.id)
         if node.type == "Joint":
             subs["shape_ids"] = repr([fn for (fn, _fs) in feeds.get("shape", [])])

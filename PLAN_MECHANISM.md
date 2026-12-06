@@ -473,3 +473,39 @@ Grafi veri (container usa e getta, codice del branch, immagine `:pre-aa`):
 - `hinge-slide` + due Contact clearance ≥ 0,5: barilotto ↔ metà fissa min 0,879
   mm (lo spigolo del barilotto quadrato, √2·1,5 = 2,12 contro 3 mm), barilotto ↔
   metà mobile mai sotto 1,5; le due metà si toccano (0,000 mm) a chiuso — vero.
+
+## Registro del punto 4 — la posa decisa dal contatto (2026-12-07)
+
+- **`Follower(against, toward, range, tol)`** (nodo nuovo): un piano che si
+  cabla in `turn`/`slide` come Keyframes. Per fotogramma, DOPO driver, leggi e
+  Pin (legge le pose di tutti): parte dal valore del fotogramma prima (al primo,
+  dall'estremo opposto alla molla); se è libero AVANZA verso la molla a passi
+  ≤ 1/100 della corsa (raddoppiati da tol·4) finché tocca, se è dentro viene
+  SPINTO INDIETRO finché è libero; poi bisezione fino a `tol`, sempre dal lato
+  libero. Stati: contact / free (fermo al finecorsa) / jammed.
+- **Primo tentativo sbagliato, ed è istruttivo**: «il valore più vicino
+  all'estremo che non compenetra» dava **180°** come corsa fino al contatto del
+  braccio contro il montante — a 180° il braccio ha già SCAVALCATO il montante
+  ed è di nuovo libero. Un corpo spinto da una molla segue il suo percorso:
+  da qui la marcia dal valore precedente.
+- La coppia follower × against è un contatto ATTESO da sola, e «toccarsi» per
+  un contatto atteso vuol dire anche gioco ≤ precisione: il Follower si ferma
+  apposta dal lato libero, e il report diceva «NEVER touches» — falso.
+- **`contact precision` del Mechanism (0,02 mm) e `_tess_abs`.** build123d
+  tassella con `BRepMesh_IncrementalMesh(shape, tol, True, …)`: il `True` è
+  la deviazione RELATIVA alla dimensione dello spigolo. Chiesto 0,02 su un
+  cilindro Ø20 dava una freccia di **0,028 mm**, chiesto 0,005 ancora 0,024
+  (la griglia quasi non cambia). Il meccanismo ora tassella una COPIA in modo
+  assoluto (0,02 → 0,0098, 0,005 → 0,0025) e `tessellate()` riusa quella
+  triangolazione; la forma originale (della memo cache) resta intatta.
+  **Da sapere fuori dal meccanismo**: `_to_mesh` (la corsia mesh, il cast
+  solid→mesh, le anteprime) passa per lo stesso tessellate relativo — la sua
+  «deviazione = 0,5% della diagonale» non è in millimetri. Non toccato qui.
+
+Verifiche: camma eccentrica R 10, e 3 → punteria **s = e·(cos θ − 1) − 1**
+entro 0,02 mm a precisione 0,02 e entro **0,002** a precisione 0,002; JAMMED
+su una corsa tutta dentro la camma; corsa fino al contatto del braccio
+(toward max) = **80,486°** = l'analitico. Esempio `cam-follower` (camma,
+punteria, guida + Contact clearance ≥ 0,2): −7,002…−1,000 mm, contatto atteso
+121/121 fotogrammi, 0,61 s; screenshot dall'alto a 90° guardato. Costo del
+cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).

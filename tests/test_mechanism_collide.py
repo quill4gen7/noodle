@@ -98,3 +98,67 @@ def test_a_clearance_is_a_requirement_even_in_the_rest_pose():
     req = _run(on, rules=[("clearance", 0.2)])
     assert req["trace"]["counted"] == ["arm|post"]
     assert "CLEARANCE arm × post ≥ 0.20 mm: FAIL — they OVERLAP" in req["report"]
+
+
+# --- Follower: a value decided by contact --------------------------------------
+Cyl = G["Cylinder"]
+R_, E_ = 10.0, 3.0
+CAM = Pos(E_, 0, 2) * Cyl(R_, 4)                       # eccentric about the origin
+X0 = R_ + E_ + 1.0
+TAPPET = Pos(X0 + 5, 0, 2) * Box(10, 40, 4)            # flat face at x = X0
+
+
+def _cam(keys="0:0, 1:360", **fol):
+    cam = _joint([CAM], "cam", _axis="z", _kind="revolute", _turn=G["_keyframes"](keys))
+    tap = G["_joint"]([TAPPET], _pivot=V(0, 0, 0), _axis="x", _kind="prismatic",
+                      _id="tappet", _name="tappet",
+                      _slide=G["_follower"](cam, fol.get("toward", "min"),
+                                            fol.get("range", "-20:0"),
+                                            fol.get("tol", 1e-4), "f", "spring"))
+    return G["_mechanism"]([cam, tap], 1.0, 0.0, 0.0, "clash", 60)
+
+
+def test_a_cam_follower_rides_the_cam_exactly():
+    out = _cam()
+    tr = out["trace"]
+    k, c = tr["names"].index("tappet"), tr["names"].index("cam")
+    worst = 0.0
+    for i in range(0, len(tr["times"]), 3):
+        th = math.radians(tr["turn"][c][i])
+        want = E_ * (math.cos(th) - 1.0) - 1.0
+        worst = max(worst, abs(tr["slide"][k][i] - want))
+    # the cam is TESSELLATED: a chord sits inside the circle by at most the
+    # sagitta, so the follower may come in a hair further than the true circle.
+    # The Mechanism meshes to an ABSOLUTE 0.02 mm (build123d's own tessellate
+    # is relative and gave 0.028 here — _tess_abs)
+    assert worst <= 0.02, worst
+    assert "follower tappet.slide pushed toward min against cam" in out["report"]
+    # touching is the point: an expected contact, never a collision
+    assert not tr["counted"] and tr["first"] is None
+    assert "expected contact cam × tappet: touching 61 of 61 frames (surface to surface" in out["report"]
+
+
+def test_precision_is_absolute_and_tightens_the_contact():
+    cam = _joint([CAM], "cam", _axis="z", _kind="revolute", _turn=G["_keyframes"]("0:0, 1:360"))
+    tap = G["_joint"]([TAPPET], _pivot=V(0, 0, 0), _axis="x", _kind="prismatic",
+                      _id="tappet", _name="tappet",
+                      _slide=G["_follower"](cam, "min", "-20:0", 1e-5, "f", "spring"))
+    fine = G["_mechanism"]([cam, tap], 1.0, 0.0, 0.0, "clash", 0, 0.002)["trace"]
+    k, c = fine["names"].index("tappet"), fine["names"].index("cam")
+    worst = max(abs(fine["slide"][k][i] - (E_ * (math.cos(math.radians(fine["turn"][c][i])) - 1) - 1))
+                for i in range(len(fine["times"])))
+    assert worst <= 0.002, worst
+
+
+def test_a_follower_with_no_room_is_jammed_and_says_so():
+    out = _cam(range="-15:-8")            # the face is always inside the cam there
+    assert "JAMMED tappet.slide" in out["report"]
+
+
+def test_travel_to_contact_is_a_follower_toward_max():
+    post = _joint([POST], "post", _axis="z", _kind="fixed")
+    arm = _joint([ARM], "arm", _axis="z", _kind="revolute",
+                 _turn=G["_follower"](post, "max", "0:180", 1e-5, "f", "open"))
+    out = G["_mechanism"]([arm, post], 1.0, 0.0, 0.0, "clash", 10)
+    got = out["trace"]["turn"][out["trace"]["names"].index("arm")][-1]
+    assert got == pytest.approx(_analytic_contact(), abs=1e-3)
