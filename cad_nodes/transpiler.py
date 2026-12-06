@@ -3174,6 +3174,101 @@ def _pin(_a, _b=None, _at=None, _id=None):
             "at": [float(p.X), float(p.Y), float(p.Z)]}
 
 
+def _plan_matrix(_plan, _tau):
+    \"\"\"4x4 world pose of a `keys` plan at `_tau` s — the same lerp + slerp as
+    viewer.js keyInterp (_keys_pose), so what is swept is what the viewport
+    shows. It maps the part as MODELLED: x -> R(x - c0) + p.\"\"\"
+    import numpy as _np
+    p, q = _keys_pose(_plan["times"], _plan["pos"], _plan["quat"], _tau)
+    R = _quat_mat(q)
+    M = _np.eye(4)
+    M[:3, :3] = R
+    M[:3, 3] = p - R @ _np.asarray(_plan.get("c0") or [0, 0, 0], float)
+    return M
+
+
+def _keys_plan_of(_x, _who, _what):
+    pl = getattr(_x, "_noodle_anim", None)
+    if isinstance(pl, dict) and pl.get("kind") == "keys" and pl.get("times"):
+        return pl
+    if isinstance(pl, dict):
+        raise ValueError("%s: %s moves on an analytic Drop plan — only Mechanism, "
+                         "Animate and collide-scene bodies carry keyframes" % (_who, _what))
+    raise ValueError("%s: %s does not move — wire a body that comes out of a "
+                     "Mechanism (List Item picks one), an Animate or a Drop scene"
+                     % (_who, _what))
+
+
+def _swept_volume(_shape, _frame=None, _step=0.5, _span="", _coords="model",
+                  _precision=0.02, _max_poses=1500):
+    \"\"\"The SPACE a moving body sweeps: the union of its poses, sampled so that no
+    point of it moves more than `_step` mm between two of them (adaptive — a
+    slow stretch costs few poses, a fast swing many). With `_frame` wired the
+    sweep is taken RELATIVE to that body (what A sweeps as seen by B — the pocket
+    to carve in B) and, with coords "model", returned in B's coordinates as
+    modelled: subtract it from the part you wired into B's Joint. "at t" puts it
+    where B is drawn at the baked t. Returns a mesh (manifold3d union).\"\"\"
+    import numpy as _np
+    who = "Swept Volume"
+    if _shape is None:
+        raise ValueError("%s: wire a moving body into `shape`" % who)
+    pa = _keys_plan_of(_shape, who, "shape")
+    pf = _keys_plan_of(_frame, who, "frame") if _frame is not None else None
+    coords = str(_coords or "model").lower()
+    if coords not in ("model", "at t"):
+        raise ValueError("%s: coords is `model` or `at t`" % who)
+    T = float(pa.get("T") or pa["times"][-1] or 1.0)
+    sp = _limits(_span, who, "span") if str(_span or "").strip() else None
+    a0 = 0.0 if sp is None or sp[0] is None else sp[0]
+    a1 = 1.0 if sp is None or sp[1] is None else sp[1]
+    if not (0.0 <= a0 < a1 <= 1.0):
+        raise ValueError("%s: span is `t0:t1` with 0 <= t0 < t1 <= 1" % who)
+    step = float(_step or 0.5)
+    if step <= 0:
+        raise ValueError("%s: step must be > 0 mm" % who)
+    tb = float(pa["t"]) * T
+    Mab_inv = _np.linalg.inv(_plan_matrix(pa, tb))        # posed geometry -> as modelled
+    if pf is not None:
+        Mfb = _plan_matrix(pf, float(pf["t"]) * float(pf.get("T") or T))
+    else:
+        Mfb = _np.eye(4)
+    place = Mfb if coords == "at t" else _np.eye(4)
+
+    def X(tau):          # posed A -> its pose at tau, in the output coordinates
+        M = _plan_matrix(pa, tau) @ Mab_inv
+        if pf is not None:
+            M = _np.linalg.inv(_plan_matrix(pf, tau)) @ M
+        return place @ M
+    base = _to_manifold(_shape if _is_mesh(_shape) else _tess_abs(_shape, _precision), who)
+    vp = _np.asarray(base.to_mesh().vert_properties, float)[:, :3]
+    lo_, hi_ = vp.min(axis=0), vp.max(axis=0)
+    corners = _np.array([[x, y, z, 1.0] for x in (lo_[0], hi_[0])
+                         for y in (lo_[1], hi_[1]) for z in (lo_[2], hi_[2])])
+    # the displacement of a rigid motion is affine in x: over the body it is
+    # largest at a corner of its box, so 8 corners bound every vertex
+    knots = sorted({a0 * T, a1 * T} | {t_ for t_ in pa["times"] if a0 * T < t_ < a1 * T}
+                   | ({t_ for t_ in pf["times"] if a0 * T < t_ < a1 * T} if pf else set()))
+    taus, worst = [knots[0]], 0.0
+    for u, v in zip(knots, knots[1:]):
+        cu, cv = corners @ X(u).T, corners @ X(v).T
+        d = float(_np.linalg.norm((cv - cu)[:, :3], axis=1).max())
+        n = max(1, int(math.ceil(d / step)))
+        taus += [u + (v - u) * i / n for i in range(1, n + 1)]
+    if len(taus) > int(_max_poses):
+        raise ValueError("%s: %d poses at a %g mm step (cap %d) — raise the step or "
+                         "narrow the span" % (who, len(taus), step, int(_max_poses)))
+    for u, v in zip(taus, taus[1:]):
+        cu, cv = corners @ X(u).T, corners @ X(v).T
+        worst = max(worst, float(_np.linalg.norm((cv - cu)[:, :3], axis=1).max()))
+    mf = _mf()
+    parts = [base.transform(X(tau)[:3, :]) for tau in taus]
+    env = parts[0] if len(parts) == 1 else mf.Manifold.batch_boolean(parts, mf.OpType.Add)
+    out = _from_manifold(env)
+    if out is None:
+        raise ValueError("%s: the union came out empty" % who)
+    return out
+
+
 def _follower(_against, _toward="min", _range="", _tol=0.001, _id=None, _name=None):
     \"\"\"A value decided by CONTACT: a spring pushes the joint toward `_toward`
     (min or max of `_range`), and it stops where its body touches `_against`'s.

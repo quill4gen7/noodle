@@ -2449,6 +2449,34 @@ register(NodeDef("Pin", "mechanism", "Pin",
                 "with the Joints. When a pin cannot close (a dead point, a link too "
                 "short, a driver past the linkage's range) the report says where."))
 
+register(NodeDef("SweptVolume", "mechanism", "Swept Volume",
+    aliases=["inviluppo", "envelope", "spazzato", "swept", "sweep envelope",
+             "volume spazzato", "tasca", "pocket", "ingombro", "clearance pocket",
+             "union of poses", "unione delle pose"],
+    inputs=[Socket("shape", WIRE_DATA), Socket("frame", WIRE_DATA, required=False)],
+    params=[_f("step", 0.5, 0.01, 20.0, step=0.05, label="step mm", soft_max=5),
+            Param("span", "str", "span  t0:t1 (empty = all)", "", widget="input"),
+            _choice("coords", "model", ["model", "at t"], label="coordinates"),
+            _f("precision", 0.02, 0.001, 1.0, step=0.005, label="mesh precision mm",
+               soft_max=0.2)],
+    outputs=[Socket("result", WIRE_MESH)],
+    code_template={"algebra": "_swept_volume({shape}, {frame}, {step}, {span}, "
+                              "{coords}, {precision})"},
+    description="The SPACE a moving body sweeps — every pose it passes through, "
+                "unioned into one closed mesh. `shape` takes a moving body: one "
+                "of a Mechanism's bodies (List Item picks it), an Animate, a "
+                "Drop-scene body. Poses are sampled so that no point of the body "
+                "moves more than `step` mm between two of them. With a `frame` "
+                "body wired the sweep is RELATIVE to it — what the shape sweeps "
+                "as the frame sees it — and with coordinates `model` it comes out "
+                "where the frame's part was MODELLED: Mesh Subtract it from the "
+                "part you wired into that body's Joint and you have the pocket the "
+                "moving part needs (a clearance: Offset it, or carve a body grown "
+                "by the gap). `at t` places it where the frame is drawn at t. "
+                "`span` limits the sweep to part of the timeline (0..1). Exact up "
+                "to `step` (between two poses the swept surface is approximated "
+                "by the poses' union) and `precision` (the tessellation)."))
+
 register(NodeDef("Follower", "mechanism", "Follower",
     aliases=["seguace", "punteria", "cam follower", "molla", "spring",
              "contatto", "contact", "push", "spinta", "fino al contatto",

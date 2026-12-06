@@ -162,3 +162,94 @@ def test_travel_to_contact_is_a_follower_toward_max():
     out = G["_mechanism"]([arm, post], 1.0, 0.0, 0.0, "clash", 10)
     got = out["trace"]["turn"][out["trace"]["names"].index("arm")][-1]
     assert got == pytest.approx(_analytic_contact(), abs=1e-3)
+
+
+# --- Swept Volume: the space a moving body sweeps -----------------------------
+SV = G["_swept_volume"]
+
+
+def _bodies(*joints, t=0.5):
+    out = G["_mechanism"](list(joints), t, 0.0, 0.0, "clash", 0)
+    return {n: b for n, b in zip(out["trace"]["names"], out["bodies"])}
+
+
+def _vol(m):
+    return float(m.tm.volume)
+
+
+def test_a_sliding_sphere_sweeps_a_capsule():
+    r, L = 5.0, 40.0
+    ball = G["_joint"]([G["Sphere"](r)], _pivot=V(0, 0, 0), _axis="x", _kind="prismatic",
+                       _id="b", _name="ball", _slide=G["_keyframes"]("0:0, 1:%g" % L))
+    env = SV(_bodies(ball)["ball"], _step=0.5, _precision=0.005)
+    want = math.pi * r * r * L + 4 / 3 * math.pi * r ** 3
+    assert _vol(env) == pytest.approx(want, rel=0.005)
+    lo, hi = env.tm.bounds
+    assert lo[0] == pytest.approx(-r, abs=0.02) and hi[0] == pytest.approx(L + r, abs=0.02)
+
+
+def test_an_eccentric_disc_turning_sweeps_an_annulus():
+    e, r, h = 6.0, 4.0, 4.0
+    disc = Pos(e, 0, h / 2) * G["Cylinder"](r, h)
+    j = _joint([disc], "disc", _axis="z", _kind="revolute", _turn=G["_keyframes"]("0:0, 1:360"))
+    env = SV(_bodies(j, t=0.3)["disc"], _step=0.25, _precision=0.005)
+    want = math.pi * ((e + r) ** 2 - (e - r) ** 2) * h
+    assert _vol(env) == pytest.approx(want, rel=0.01)
+
+
+def test_relative_to_a_body_that_moves_with_it_the_sweep_is_the_body_itself():
+    arm = _joint([ARM], "arm", _axis="z", _kind="revolute", _turn=G["_keyframes"]("0:0, 1:120"))
+    rider = G["_joint"]([POST], _pivot=V(0, 0, 0), _parent=arm, _axis="z", _kind="fixed",
+                        _id="rider", _name="rider")
+    b = _bodies(arm, rider, t=0.7)
+    env = SV(b["rider"], b["arm"], _step=0.2)
+    assert _vol(env) == pytest.approx(6 * 6 * 4, rel=1e-3)
+    lo, hi = env.tm.bounds                      # where the post was MODELLED
+    assert list(lo) == pytest.approx([-3, 30, 0], abs=1e-3)
+    assert list(hi) == pytest.approx([3, 36, 4], abs=1e-3)
+
+
+def test_the_pocket_is_in_the_frames_model_coordinates_or_at_t():
+    # the frame turns 90°, the post stands still: seen from the frame, the post
+    # swings -90° about z — an arc from +y to +x
+    frame = _joint([ARM], "frame", _axis="z", _kind="revolute",
+                   _turn=G["_keyframes"]("0:0, 1:90"))
+    post = _joint([POST], "post", _axis="z", _kind="fixed")
+    b = _bodies(frame, post, t=1.0)
+    env = SV(b["post"], b["frame"], _step=0.2)
+    lo, hi = env.tm.bounds
+    assert hi[1] == pytest.approx(math.hypot(3, 36), abs=0.05)     # at 0°: the far corner
+    assert hi[0] == pytest.approx(math.hypot(3, 36), abs=0.05)     # at -90°: on +x
+    at = SV(b["post"], b["frame"], _step=0.2, _coords="at t")      # frame drawn at 90°
+    assert _vol(at) == pytest.approx(_vol(env), rel=1e-4)
+    alo, ahi = at.tm.bounds
+    assert ahi[1] == pytest.approx(math.hypot(3, 36), abs=0.05) and alo[0] < -30
+
+
+def test_span_and_errors():
+    ball = G["_joint"]([G["Sphere"](5)], _pivot=V(0, 0, 0), _axis="x", _kind="prismatic",
+                       _id="b", _name="ball", _slide=G["_keyframes"]("0:0, 1:40"))
+    half = SV(_bodies(ball)["ball"], _span="0:0.5")
+    assert half.tm.bounds[1][0] == pytest.approx(25, abs=0.05)
+    with pytest.raises(ValueError, match="does not move"):
+        SV(Box(1, 1, 1))
+    with pytest.raises(ValueError, match="poses at"):
+        SV(_bodies(ball)["ball"], _step=0.01, _max_poses=100)
+
+
+def test_the_carved_pocket_lets_the_part_through():
+    base_s = Pos(30, 0, -10) * Box(60, 30, 20)
+    lever = Pos(25, 0, 5) * Box(50, 8, 10)
+    arm = _joint([lever], "lever", _axis="y", _kind="revolute",
+                 _turn=G["_keyframes"]("0:0, 1:70"))
+    base = _joint([base_s], "base", _axis="y", _kind="fixed")
+    b = _bodies(arm, base, t=0.4)
+    env = SV(b["lever"], b["base"], _step=0.5)
+    carved = G["_mesh_bool"]("subtract", base_s, [env])
+    j2 = _joint([carved], "carved", _axis="y", _kind="fixed")
+    arm2 = _joint([lever], "lever", _axis="y", _kind="revolute",
+                  _turn=G["_keyframes"]("0:0, 1:70"))
+    out = G["_mechanism"]([arm2, j2], 1.0, 0.0, 0.0, "clash", 200)
+    assert "collisions while moving: none in" in out["report"], out["report"]
+    full = G["_mechanism"]([arm, base], 1.0, 0.0, 0.0, "clash", 50)
+    assert "collisions while moving (" in full["report"]       # without it, it digs in

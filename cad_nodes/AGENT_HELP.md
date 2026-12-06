@@ -627,6 +627,15 @@ Nodes, category `mechanism`:
   on the real geometry. `toward max` with no spring in mind = "how far can it
   go" (the travel to contact). Report: `follower …: lo–hi (in contact N
   frames, free at its stop M)`, `JAMMED` if it overlaps even at the far end.
+- `Swept Volume(shape, frame?)` — the space a moving body sweeps, as a mesh:
+  `shape` = one Mechanism body (`List Item` on the Mechanism's `result`, index
+  = order of its joints), or an Animate / Drop-scene body. Poses sampled so
+  nothing moves more than `step` mm between two. With `frame` = another body,
+  the sweep is RELATIVE to it and (coords `model`) lands where that part was
+  MODELLED: `Mesh Subtract` it from the shape you wired into the frame's Joint
+  = the pocket the moving part needs; re-check with a second Mechanism on the
+  carved part (`examples/swing-pocket`). For a printing gap, sweep a part grown
+  by the gap. Do NOT union 45 hand-posed copies.
 - `follows` + `ratio` on a Joint: linear turn coupling (belt, splined cluster,
   reversal). `SpurGear`s on different Joints find their mesh from geometry.
 - `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
@@ -665,7 +674,8 @@ To check a pose numerically: set `t` and `cad_measure` the bodies as
 `mech[k]` (one entry per shape, bodies in the order the report lists them). Keep `t` at the pose that
 should be exported (the assembled one) — the bodies are posed at `t`.
 
-Examples: `cam-follower` (an eccentric cam and a spring-loaded tappet: the
+Examples: `swing-pocket` (a lever's swept volume carved out of the block it
+swings into; the second Mechanism proves it passes), `cam-follower` (an eccentric cam and a spring-loaded tappet: the
 tappet's motion comes out of the contact, s = e·(cos θ − 1) − 1 to 0.002 mm),
 `hinge-slide` (a folding half that turns about the hinge AND slides
 4.7·sin θ along its own axis — Coupling + parent), `gearbox-2-speed` (gears

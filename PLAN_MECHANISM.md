@@ -509,3 +509,32 @@ su una corsa tutta dentro la camma; corsa fino al contatto del braccio
 punteria, guida + Contact clearance ≥ 0,2): −7,002…−1,000 mm, contatto atteso
 121/121 fotogrammi, 0,61 s; screenshot dall'alto a 90° guardato. Costo del
 cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
+
+## Registro del punto 5 — lo spazio spazzato come nodo (2026-12-07)
+
+- **`Swept Volume(shape, frame?, step, span, coords, precision)`** → mesh.
+  Legge il moto dal piano `keys` che il corpo porta già (`_noodle_anim`), quindi
+  vale per i corpi di un Mechanism, per Animate e per i corpi di una scena Drop
+  — nessun nuovo formato, e la posa è interpolata con lo STESSO lerp+slerp del
+  viewer (`_keys_pose`, riusato da `_plan_matrix`): si spazza quello che si vede.
+- **Passo adattivo e garantito**: lo spostamento di un moto rigido è affine nel
+  punto, quindi sul corpo è massimo in un vertice del suo box — 8 angoli
+  limitano ogni vertice. Ogni intervallo tra keyframe è diviso finché nessun
+  angolo fa più di `step` mm. Tetto 1500 pose, errore che lo dice.
+- **Relativo a un corpo** (`frame`): X(τ) = M_F(τ)⁻¹ · M_A(τ) · M_A(t_b)⁻¹ sul
+  corpo A posato. Coordinate `model` = dove il pezzo di F è MODELLATO (si
+  sottrae al Box cablato nel Joint di F, prima del Mechanism: nessun ciclo nel
+  grafo); `at t` = dove F è disegnato al t cotto. c0 entra in M_F, e nel
+  rapporto per A si semplifica come nel viewer.
+- È un'unione di pose, non un inviluppo analitico: tra due pose la superficie
+  spazzata è approssimata (errore ≤ `step`, in pratica la freccia d²/8r).
+  Verificato: sfera che scorre = capsula (πr²L + 4/3πr³, entro 0,5%), disco
+  eccentrico che gira = corona (entro 1%), corpo solidale col frame = sé stesso
+  (volume 144 esatto, box nel modello), frame che ruota = arco a −90°.
+- **La prova che serve**: `swing-pocket` — la leva entra di 60° nel blocco
+  (picco 3769 mm³), la tasca = Swept Volume relativo al blocco tolto dal Box
+  del blocco, e un secondo Mechanism sul blocco scavato: **nessuna collisione
+  in 121 fotogrammi**. Stesso controllo in `test_the_carved_pocket_lets_the_
+  part_through`. Costo: 0,35–0,45 s (≈ 240 pose).
+- Non fatto: offset della mesh per il gioco di stampa (si spazza un pezzo
+  ingrandito), inviluppo esatto tra le pose.

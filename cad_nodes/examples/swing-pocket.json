@@ -1,0 +1,422 @@
+{
+ "name": "swing-pocket",
+ "nodes": [
+  {
+   "id": "t",
+   "type": "NumberSlider",
+   "params": {
+    "value": 0.25,
+    "_ui": {
+     "value": {
+      "min": 0,
+      "max": 1,
+      "step": 0.005
+     }
+    }
+   },
+   "position": [
+    80.0,
+    150.0
+   ],
+   "title": "Tempo"
+  },
+  {
+   "id": "p_base",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 30,
+    "y": 0,
+    "z": -30
+   },
+   "position": [
+    470.0,
+    188.28636228155648
+   ]
+  },
+  {
+   "id": "base",
+   "type": "Box",
+   "params": {
+    "width": 60,
+    "height": 30,
+    "depth": 60
+   },
+   "position": [
+    800.0,
+    179.84365932864165
+   ],
+   "title": "Blocco",
+   "preview": false
+  },
+  {
+   "id": "p_arm",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 25,
+    "y": 0,
+    "z": 5
+   },
+   "position": [
+    470.0,
+    505.28636228155653
+   ]
+  },
+  {
+   "id": "arm",
+   "type": "Box",
+   "params": {
+    "width": 50,
+    "height": 8,
+    "depth": 10
+   },
+   "position": [
+    800.0,
+    636.8436593286416
+   ],
+   "title": "Leva",
+   "color": "#d9a441",
+   "preview": false
+  },
+  {
+   "id": "o",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    822.2863622815565
+   ],
+   "title": "Perno"
+  },
+  {
+   "id": "swing",
+   "type": "KeyframeMotion",
+   "params": {
+    "keys": "0:0, 1:60, 2:0",
+    "interp": "smooth"
+   },
+   "position": [
+    470.0,
+    1139.2863622815566
+   ],
+   "title": "Su e giù"
+  },
+  {
+   "id": "j_base",
+   "type": "Joint",
+   "params": {
+    "kind": "fixed",
+    "axis": "y"
+   },
+   "position": [
+    1100.0,
+    150.0
+   ],
+   "title": "Blocco"
+  },
+  {
+   "id": "j_arm",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute",
+    "axis": "y",
+    "turn_limits": "0:65"
+   },
+   "position": [
+    1100.0,
+    787.0
+   ],
+   "title": "Leva"
+  },
+  {
+   "id": "mech",
+   "type": "Mechanism",
+   "params": {
+    "t": 0.25,
+    "check": 60
+   },
+   "position": [
+    1400.0,
+    410.37964180955
+   ],
+   "title": "Leva sul blocco",
+   "preview": false
+  },
+  {
+   "id": "rep",
+   "type": "Display",
+   "params": {},
+   "position": [
+    1700.0,
+    440.4069657593052
+   ],
+   "title": "Report"
+  },
+  {
+   "id": "pick_arm",
+   "type": "ListItem",
+   "params": {
+    "index": 1
+   },
+   "position": [
+    1700.0,
+    635.4069657593052
+   ],
+   "title": "Leva (posata)"
+  },
+  {
+   "id": "pick_base",
+   "type": "ListItem",
+   "params": {
+    "index": 0
+   },
+   "position": [
+    1700.0,
+    792.4069657593052
+   ],
+   "title": "Blocco (posato)"
+  },
+  {
+   "id": "env",
+   "type": "SweptVolume",
+   "params": {
+    "step": 0.5,
+    "coords": "model",
+    "precision": 0.02
+   },
+   "position": [
+    2000.0,
+    617.8605181870014
+   ],
+   "title": "Spazio della leva",
+   "preview": false
+  },
+  {
+   "id": "pocket",
+   "type": "MeshSubtract",
+   "params": {},
+   "position": [
+    2300.0,
+    616.6199883574862
+   ],
+   "title": "Blocco con la tasca",
+   "color": "#8a8f98",
+   "preview": false
+  },
+  {
+   "id": "note",
+   "type": "Note",
+   "params": {
+    "text": "La tasca dal movimento (PLAN_MECHANISM.md, punto 5)\n\nLa leva scende di 60° dentro il blocco. Swept Volume unisce tutte le sue pose (passo 0,5 mm), viste dal blocco (frame) e nelle sue coordinate di modello: sottratto al Box del blocco dà la tasca esatta in cui la leva passa. Il Mechanism mostra la leva che si muove: a qualsiasi t non tocca il blocco scavato. Per un gioco di stampa, ingrandisci la leva prima dello Swept Volume (o misura la clearance con un Contact sul blocco scavato)."
+   },
+   "position": [
+    470.0,
+    1316.2863622815566
+   ],
+   "title": "Leggimi"
+  },
+  {
+   "id": "j_base2",
+   "type": "Joint",
+   "params": {
+    "kind": "fixed",
+    "axis": "y"
+   },
+   "position": [
+    2600.0,
+    440.2070280687424
+   ],
+   "title": "Blocco scavato"
+  },
+  {
+   "id": "mech2",
+   "type": "Mechanism",
+   "params": {
+    "t": 0.25,
+    "check": 120
+   },
+   "position": [
+    2900.0,
+    570.1898604444543
+   ],
+   "title": "Verifica: leva nel blocco scavato",
+   "preview": true
+  },
+  {
+   "id": "rep2",
+   "type": "Display",
+   "params": {},
+   "position": [
+    3267.2,
+    727.1898604444543
+   ],
+   "title": "Report verifica"
+  }
+ ],
+ "connections": [
+  {
+   "id": "l1",
+   "from_node": "p_base",
+   "from_socket": "point",
+   "to_node": "base",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l2",
+   "from_node": "p_arm",
+   "from_socket": "point",
+   "to_node": "arm",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l3",
+   "from_node": "base",
+   "from_socket": "result",
+   "to_node": "j_base",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l4",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_base",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l5",
+   "from_node": "arm",
+   "from_socket": "result",
+   "to_node": "j_arm",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l6",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_arm",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l7",
+   "from_node": "swing",
+   "from_socket": "motion",
+   "to_node": "j_arm",
+   "to_socket": "turn"
+  },
+  {
+   "id": "l8",
+   "from_node": "j_base",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l9",
+   "from_node": "j_arm",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l10",
+   "from_node": "t",
+   "from_socket": "result",
+   "to_node": "mech",
+   "to_socket": "t"
+  },
+  {
+   "id": "l11",
+   "from_node": "mech",
+   "from_socket": "report",
+   "to_node": "rep",
+   "to_socket": "value"
+  },
+  {
+   "id": "l12",
+   "from_node": "mech",
+   "from_socket": "result",
+   "to_node": "pick_arm",
+   "to_socket": "list"
+  },
+  {
+   "id": "l13",
+   "from_node": "mech",
+   "from_socket": "result",
+   "to_node": "pick_base",
+   "to_socket": "list"
+  },
+  {
+   "id": "l14",
+   "from_node": "pick_arm",
+   "from_socket": "result",
+   "to_node": "env",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l15",
+   "from_node": "pick_base",
+   "from_socket": "result",
+   "to_node": "env",
+   "to_socket": "frame"
+  },
+  {
+   "id": "l16",
+   "from_node": "base",
+   "from_socket": "result",
+   "to_node": "pocket",
+   "to_socket": "a"
+  },
+  {
+   "id": "l17",
+   "from_node": "env",
+   "from_socket": "result",
+   "to_node": "pocket",
+   "to_socket": "b"
+  },
+  {
+   "id": "l18",
+   "from_node": "pocket",
+   "from_socket": "result",
+   "to_node": "j_base2",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l19",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_base2",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l20",
+   "from_node": "j_base2",
+   "from_socket": "joint",
+   "to_node": "mech2",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l21",
+   "from_node": "j_arm",
+   "from_socket": "joint",
+   "to_node": "mech2",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l22",
+   "from_node": "t",
+   "from_socket": "result",
+   "to_node": "mech2",
+   "to_socket": "t"
+  },
+  {
+   "id": "l23",
+   "from_node": "mech2",
+   "from_socket": "report",
+   "to_node": "rep2",
+   "to_socket": "value"
+  }
+ ]
+}
