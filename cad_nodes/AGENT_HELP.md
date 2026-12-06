@@ -24,7 +24,7 @@ save once. Hand edits bypass all of that, and an editor tab that is open on the
 same project will simply overwrite them on its next save.
 
 More detail on demand — `cad_help(topic=...)` / `GET /api/agent/help?topic=...`:
-`screenshots` · `retroeng` · `print` · `threads` · `fluid`.
+`screenshots` · `retroeng` · `print` · `threads` · `fluid` · `mechanism`.
 
 ## The loop
 
@@ -120,6 +120,12 @@ More detail on demand — `cad_help(topic=...)` / `GET /api/agent/help?topic=...
    Animate: the second moves the first's result FROZEN at its `t`, it does not
    play after it (lint `animate_chain`). Link a pose of the tracks with
    `#tt=<id>:0.6,<id>:1` (per-track t) and `#tracks=1` (panel open).
+   **Motions that ADD UP, or depend on each other** (an arm that turns while
+   its gripper opens, a half that turns AND slides with the angle, gears, a
+   linkage) are not Animate's job: build a `Mechanism` of `Joint`s — child on
+   parent, typed and limited, one value a `Coupling` (expression or cam table)
+   of another — and it also checks collisions over the whole motion. Topic
+   `mechanism`.
    **The user can DRAW on a generation for you** (✎ Disegna in the viewer):
    circle a hole in red, mark a fillet, write "questo si può fare meglio".
    When they say "guarda cosa ho segnato / disegnato", call `cad_notes()`
@@ -585,3 +591,58 @@ drives two consumers:
 
 Examples: `wind-drop` (the same plate twice, facing vs. edge-on) and
 `wind-tunnel` (a blunt shape vs. a faired one).
+
+## topic: mechanism
+
+An ASSEMBLY THAT MOVES: bodies on joints, joints on joints, one value as a
+function of another, and collisions checked over the whole motion — pure
+kinematics (no forces, no inertia; falling/pouring loose parts is `Drop`).
+Nodes, category `mechanism`:
+
+- `Joint` — ONE rigid body (every shape wired into `shape` moves as one piece)
+  and how it may move: it turns about an axis through `pivot` and may slide
+  along that same axis. Axis: `axis` x/y/z, or wire `direction` (a Vector) for
+  any other; `auto` = the first gear's axis. `kind`: `revolute` (turns only),
+  `prismatic` (slides only), `screw` (turns, and slides `pitch` mm/rev),
+  `free` (both, cylindrical — the default), `fixed` (the frame: never moves,
+  still collision-checked). A wrong wiring for the kind is an error at once.
+  **`parent`**: put the joint ON another body — pivot and direction are given
+  where they are in the rest pose and then ride along with the parent, so
+  motions COMPOSE (a slide along a part's own axis while its hinge turns =
+  prismatic child of the revolute hinge). `turn limits` / `slide limits`
+  (`lo:hi`, `:90`, empty = none) are hard stops.
+- What drives a value — wire it into `turn` (degrees) or `slide` (mm):
+  `Keyframes` (`0:0, 2:180, 3:180, 5:0` seconds:value, linear/smooth/step), a
+  `Motion`, a number, or `rpm`. Nothing wired = DRIVEN by gears/follows/pins.
+- `Coupling` — a value as a FUNCTION of another joint's: `source` = the Joint,
+  `of` turn|slide, `law` in x (degrees or mm) and t (seconds): `4.7*sind(x)`,
+  `-2*x`, `clamp(x-30, 0, 60)`, `a if x > 30 else b`. **`sind cosd tand
+  asind… take DEGREES; `sin cos…` are radians.** Or `table` `0:0, 30:1.2, 90:4.7`
+  (a cam; or wire `xs`/`ys` lists computed in a CodeBlock). No source = a
+  function of time. Use this instead of approximating with a fake pivot.
+- `follows` + `ratio` on a Joint: linear turn coupling (belt, splined cluster,
+  reversal). `SpurGear`s on different Joints find their mesh from geometry.
+- `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
+  slider-crank); the free bodies are solved every frame.
+- `Mechanism(joints…, t)` — wire every Joint (and Pin) in; the parents,
+  sources and followed joints join by themselves. `result` = the bodies posed
+  at `t` (a Scene: the editor scrubs it at 60 fps, /view plays it with ▶);
+  `report` → a Panel/Display; `clash` = the overlap at `t` as a mesh.
+
+Read the `report`: drivers, `coupling:` lines, angles and slides at t,
+`collisions while moving` per body pair (interval, frames, peak mm³), pairs
+already overlapping in the REST pose listed apart (designed contact — a pin in
+its bush — or a CAD clash to fix), `LIMIT` (a driver/coupling held at its stop),
+`PAST LIMIT` (a value carried through gears/pins beyond its stop: limit the
+driver), `CONFLICT` (two couplings disagree, a locked loop, a gear trying to
+turn a prismatic), `LOOP OPEN` (a pin that cannot close: a dead point).
+`report` into `Check == 0` = "no body pair collides while moving".
+
+To check a pose numerically: set `t` and `cad_measure` the bodies as
+`mech[k]` (one entry per shape, bodies in the order the report lists them). Keep `t` at the pose that
+should be exported (the assembled one) — the bodies are posed at `t`.
+
+Examples: `hinge-slide` (a folding half that turns about the hinge AND slides
+4.7·sin θ along its own axis — Coupling + parent), `gearbox-2-speed` (gears
+that mesh by geometry, shifting).
+

@@ -2342,16 +2342,26 @@ register(NodeDef("Joint", "mechanism", "Joint",
             Socket("turn", WIRE_DATA, required=False),
             Socket("slide", WIRE_DATA, required=False),
             Socket("follows", WIRE_DATA, required=False),
-            Socket("parent", WIRE_DATA, required=False)],
+            Socket("parent", WIRE_DATA, required=False),
+            Socket("direction", WIRE_VECTOR, required=False)],
     params=[_choice("axis", "auto", ["auto", "x", "y", "z"], label="axis"),
-            _choice("kind", "free", ["free", "fixed"], label="kind"),
+            _choice("kind", "free", ["free", "revolute", "prismatic", "screw",
+                                     "fixed"], label="kind"),
             _f("rpm", 0.0, -3000.0, 3000.0, step=1, label="rpm (no turn wired)",
                soft_max=120),
-            _f("ratio", 1.0, -20.0, 20.0, step=0.05, label="follow ratio")],
+            _f("ratio", 1.0, -20.0, 20.0, step=0.05, label="follow ratio"),
+            _f("pitch", 0.0, -100.0, 100.0, step=0.1,
+               label="pitch mm/rev (screw)", soft_max=10),
+            Param("turn_limits", "str", "turn limits °  lo:hi", "", widget="input"),
+            Param("slide_limits", "str", "slide limits mm  lo:hi", "",
+                  widget="input")],
     outputs=_data("joint"),
     code_template={"algebra": "_joint([{shape}], {pivot}, {turn}, {slide}, "
                               "{follows}, {axis}, {kind}, {rpm}, {ratio}, "
-                              "{shape_ids}, {node_id!r}, {joint_name}, {parent})"},
+                              "{shape_ids}, {node_id!r}, {joint_name}, {parent}, "
+                              "_direction={direction}, _pitch={pitch}, "
+                              "_turn_limits={turn_limits}, "
+                              "_slide_limits={slide_limits})"},
     description="One RIGID body of a mechanism and how it may move: it turns about "
                 "`axis` through `pivot` and may slide along that same axis. Every "
                 "shape wired into `shape` moves as one piece — a shaft with its "
@@ -2371,7 +2381,53 @@ register(NodeDef("Joint", "mechanism", "Joint",
                 "given where they are in the rest pose and then ride along with "
                 "the parent — the knuckle of a finger on the phalanx before it, a "
                 "planet gear on its carrier. A body whose angle nothing dictates "
-                "but a Pin ties to the others is solved so the pin stays shut."))
+                "but a Pin ties to the others is solved so the pin stays shut. "
+                "`direction` (a vector) sets any axis, not just x/y/z — the long "
+                "axis of a part that slides out as it turns. `kind` says which "
+                "motions the joint HAS and is checked when it is built: free "
+                "(turns and/or slides — cylindrical, the default), revolute (turns "
+                "only), prismatic (slides only; a gear trying to turn it is a "
+                "CONFLICT), screw (turns, and slides `pitch` mm per revolution, "
+                "negative = left-handed), fixed. `turn limits` / `slide limits` "
+                "(`-30:120`, `:90`, empty = none) are hard stops: a value a driver "
+                "or a Coupling DECIDES is held at the stop and the report says so "
+                "(LIMIT); one carried in through gears, follows or pins cannot be "
+                "cut without breaking the chain and is reported as PAST LIMIT. To "
+                "make one value a FUNCTION of another (a slide that follows a "
+                "hinge non-linearly, a cam) wire a Coupling into `turn` or "
+                "`slide`."))
+
+register(NodeDef("Coupling", "mechanism", "Coupling",
+    aliases=["accoppiamento", "legge", "law", "camma", "cam", "cam follower",
+             "punteria", "rapporto variabile", "variable ratio", "expression",
+             "espressione", "relation", "relazione", "mate", "gear relation",
+             "funzione"],
+    inputs=[Socket("source", WIRE_DATA, required=False),
+            Socket("xs", WIRE_DATA, required=False, list_access=True),
+            Socket("ys", WIRE_DATA, required=False, list_access=True)],
+    params=[_choice("of", "turn", ["turn", "slide"], label="of the source's"),
+            Param("law", "str", "law  y = f(x, t)", "x", widget="input"),
+            Param("table", "str", "or table  x:y, …", "", widget="input")],
+    outputs=_data("motion"),
+    code_template={"algebra": "_coupling({source}, {of}, {law}, {table}, {xs}, "
+                              "{ys}, {node_id!r}, {joint_name})"},
+    description="One joint value as a FUNCTION of another's: wire it into a "
+                "Joint's `turn` or `slide` where a Keyframes would go. `source` is "
+                "the Joint it reads, `of` which of its values — its turn (x in "
+                "DEGREES) or its slide (x in mm); the result is degrees into a "
+                "`turn`, mm into a `slide`. `law` is one expression in x and t "
+                "(seconds): `4.7*sind(x)` = a half that slides out 4.7·sin θ as its "
+                "hinge opens; `-2*x` = a reversing gear; `clamp(x-30, 0, 60)` = "
+                "a dwell then a rise. Functions: sind cosd tand asind acosd atand "
+                "atan2d take/give DEGREES; sin cos tan… are radians, as in Python; "
+                "also sqrt abs min max clamp sign hypot exp log floor ceil pi, and "
+                "`a if x > 30 else b`. `table` (`0:0, 30:1.2, 90:4.7`, or two wired "
+                "lists `xs`/`ys` — a cam measured or computed in a CodeBlock) "
+                "replaces the law: linear between points, the end values held "
+                "beyond. With no `source` the law is a function of TIME (x = t "
+                "seconds). The Mechanism solves couplings inside every frame, after "
+                "the drivers and the gears that decide their source; a coupling "
+                "that would depend on itself is an error."))
 
 register(NodeDef("Pin", "mechanism", "Pin",
     aliases=["perno", "spina", "chiusura", "loop", "anello", "four-bar",

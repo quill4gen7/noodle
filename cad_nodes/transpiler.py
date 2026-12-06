@@ -2993,6 +2993,13 @@ def _scalar_track(_plan, _axis, _which):
     if isinstance(_plan, (int, float)):
         v = float(_plan)
         return (lambda tau: v), 0.0
+    if isinstance(_plan, dict) and _plan.get("kind") == "coupling":
+        if _plan.get("source") is not None:
+            raise ValueError("a Coupling with a source is solved by the Mechanism, "
+                             "not on a clock")
+        fn = _coupling_fn(_plan)
+        tab = _plan.get("table")
+        return (lambda tau: fn(tau, tau)), (float(tab[0][-1]) if tab else 0.0)
     if isinstance(_plan, dict) and _plan.get("kind") == "keyframes":
         ts, vs, mode = _plan["times"], _plan["values"], _plan.get("interp", "linear")
 
@@ -3031,12 +3038,20 @@ def _scalar_track(_plan, _axis, _which):
 
 def _joint(_shapes, _pivot=None, _turn=None, _slide=None, _follows=None,
            _axis="auto", _kind="free", _rpm=0.0, _ratio=1.0, _shape_ids=None,
-           _id=None, _name=None, _parent=None):
+           _id=None, _name=None, _parent=None, _direction=None, _pitch=0.0,
+           _turn_limits="", _slide_limits=""):
     \"\"\"One rigid body of a Mechanism: what it is made of, the axis it turns
     about (and slides along), and what drives it. Pivot and axis are given in
     the REST pose, in world coordinates; with a `_parent` they ride on that
     body (a knuckle on a finger, a planet on its carrier). Plain data —
-    nothing moves until a Mechanism solves the lot.\"\"\"
+    nothing moves until a Mechanism solves the lot.
+
+    `_kind` says which degrees of freedom the joint HAS, and is checked here so
+    a wrong wiring fails at assembly with a message, not as a wrong motion:
+    free (turn and/or slide on the axis — the cylindrical joint, and the legacy
+    default), revolute (turn only), prismatic (slide only — a gear cannot turn
+    it), screw (turn, and slides `_pitch` mm per revolution), fixed (the frame).
+    `_direction` (a vector) is the axis when it is not x/y/z.\"\"\"
     import numpy as _np
 
     def flat(x):
@@ -3053,7 +3068,13 @@ def _joint(_shapes, _pivot=None, _turn=None, _slide=None, _follows=None,
               else [ids[0]] * len(shapes) if len(ids) == 1 else [None] * len(shapes))
     gears = [(k, g) for k, g in ((k, _gear_now(s)) for k, s in enumerate(shapes)) if g]
     ax = str(_axis).lower()
-    if ax in ("x", "y", "z"):
+    dv = _pt(_direction)
+    if dv is not None:
+        n = _np.array([dv.X, dv.Y, dv.Z], dtype=float)
+        if _np.linalg.norm(n) < 1e-12:
+            raise ValueError("%s: `direction` is the zero vector — it has no axis"
+                             % str(_name or _id or "joint"))
+    elif ax in ("x", "y", "z"):
         n = _np.eye(3)[{"x": 0, "y": 1, "z": 2}[ax]]
     elif gears:
         n = gears[0][1]["axis"]
@@ -3084,12 +3105,56 @@ def _joint(_shapes, _pivot=None, _turn=None, _slide=None, _follows=None,
                 "carrier)." % (name, k + 1))
     if _parent is not None and not (isinstance(_parent, dict) and _parent.get("_noodle_joint")):
         raise ValueError("%s: `parent` takes a Joint" % name)
+    kind = str(_kind or "free").lower()
+    if kind not in ("free", "revolute", "prismatic", "screw", "fixed"):
+        raise ValueError("%s: kind %r — use free, revolute, prismatic, screw or fixed"
+                         % (name, kind))
+    pitch = float(_pitch or 0.0)
+    if kind == "revolute" and _slide is not None:
+        raise ValueError("%s: a revolute joint only turns — `slide` is wired. Use "
+                         "kind free (turns and slides) or a child prismatic Joint "
+                         "with this one as its parent" % name)
+    if kind == "prismatic" and (_turn is not None or float(_rpm or 0.0)
+                                or _follows is not None):
+        raise ValueError("%s: a prismatic joint only slides — `turn`, `rpm` or "
+                         "`follows` is set. Use kind free, or a parent revolute "
+                         "Joint for the turn" % name)
+    if kind == "screw":
+        if abs(pitch) < 1e-12:
+            raise ValueError("%s: a screw needs its `pitch` (mm per revolution, "
+                             "negative = left-handed)" % name)
+        if _slide is not None:
+            raise ValueError("%s: a screw's slide comes from its turn (pitch) — "
+                             "unwire `slide`" % name)
+    elif abs(pitch) > 1e-12:
+        raise ValueError("%s: `pitch` is only used by kind screw" % name)
     return {"_noodle_joint": True, "id": _id, "name": name, "shapes": shapes,
             "owners": owners, "axis": n.tolist(), "pivot": piv.tolist(),
-            "turn": _turn, "slide": _slide, "kind": str(_kind),
+            "turn": _turn, "slide": _slide, "kind": kind,
             "rpm": float(_rpm or 0.0), "ratio": float(_ratio),
-            "follows": _follows, "parent": _parent,
+            "follows": _follows, "parent": _parent, "pitch": pitch,
+            "limits": {"turn": _limits(_turn_limits, name, "turn"),
+                       "slide": _limits(_slide_limits, name, "slide")},
             "gears": [g for _k, g in gears]}
+
+
+def _limits(_spec, _name="joint", _which="turn"):
+    \"\"\"`lo:hi` -> (lo, hi) with None for an open end; '' -> None (no limit).
+    Degrees for a turn, mm for a slide.\"\"\"
+    s = (str(_spec or "").strip().replace("..", ":").replace("…", ":")
+         .replace("−", "-"))
+    if not s:
+        return None
+    if ":" not in s:
+        raise ValueError("%s: %s limits %r — write them as `lo:hi` (e.g. `-30:120`, "
+                         "`:90` for a maximum only)" % (_name, _which, _spec))
+    a, b = (p.strip() for p in s.split(":", 1))
+    lo = float(a) if a else None
+    hi = float(b) if b else None
+    if lo is not None and hi is not None and lo > hi:
+        raise ValueError("%s: %s limits %r — the minimum is above the maximum"
+                         % (_name, _which, _spec))
+    return (lo, hi)
 
 
 def _pin(_a, _b=None, _at=None, _id=None):
@@ -3107,6 +3172,129 @@ def _pin(_a, _b=None, _at=None, _id=None):
         raise ValueError("a Pin needs at least the joint `a`")
     return {"_noodle_pin": True, "id": _id, "a": _a, "b": _b,
             "at": [float(p.X), float(p.Y), float(p.Z)]}
+
+
+def _law_env():
+    \"\"\"The closed vocabulary of a Coupling law. `sin…` take RADIANS like
+    Python; `sind…` take DEGREES — a joint's turn arrives in degrees, and
+    `sin(x)` on it is wrong without saying so.\"\"\"
+    r, d = math.radians, math.degrees
+    return {"pi": math.pi, "e": math.e,
+            "sin": math.sin, "cos": math.cos, "tan": math.tan,
+            "asin": math.asin, "acos": math.acos, "atan": math.atan,
+            "atan2": math.atan2, "sind": lambda a: math.sin(r(a)),
+            "cosd": lambda a: math.cos(r(a)), "tand": lambda a: math.tan(r(a)),
+            "asind": lambda v: d(math.asin(v)), "acosd": lambda v: d(math.acos(v)),
+            "atand": lambda v: d(math.atan(v)), "atan2d": lambda y, x: d(math.atan2(y, x)),
+            "radians": r, "degrees": d, "sqrt": math.sqrt, "exp": math.exp,
+            "log": math.log, "hypot": math.hypot, "abs": abs, "min": min,
+            "max": max, "floor": math.floor, "ceil": math.ceil, "pow": pow,
+            "sign": lambda v: (v > 0) - (v < 0),
+            "clamp": lambda v, lo, hi: max(lo, min(hi, v))}
+
+
+def _law(_expr, _name="coupling"):
+    \"\"\"Compile a law `f(x, t)` once: x = the source's value (degrees for a
+    turn, mm for a slide; seconds when there is no source), t = seconds.
+    Arithmetic, comparisons, `a if c else b` and the functions of _law_env —
+    nothing else, so a typo is an error naming what IS available instead of a
+    NameError halfway through a solve.\"\"\"
+    import ast as _ast
+    src = str(_expr or "").strip().replace("^", "**").replace("−", "-")
+    if not src:
+        raise ValueError("%s: the law is empty — write it in x, e.g. `4.7*sind(x)`"
+                         % _name)
+    try:
+        tree = _ast.parse(src, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError("%s: the law %r does not parse (%s)" % (_name, src, exc.msg))
+    env = _law_env()
+    ok = (_ast.Expression, _ast.BinOp, _ast.UnaryOp, _ast.BoolOp, _ast.Compare,
+          _ast.IfExp, _ast.Call, _ast.Name, _ast.Load, _ast.Constant,
+          _ast.operator, _ast.unaryop, _ast.boolop, _ast.cmpop)
+    for nd in _ast.walk(tree):
+        if not isinstance(nd, ok):
+            raise ValueError("%s: %r — a law is one expression in x and t "
+                             "(no %s)" % (_name, src, type(nd).__name__))
+        if isinstance(nd, _ast.Name) and nd.id not in env and nd.id not in ("x", "t"):
+            raise ValueError("%s: unknown name %r in %r — use x (the source's value), "
+                             "t (seconds) and %s" % (_name, nd.id, src,
+                                                    ", ".join(sorted(env))))
+        if isinstance(nd, _ast.Call) and not (isinstance(nd.func, _ast.Name)
+                                              and nd.func.id in env):
+            raise ValueError("%s: %r calls something that is not a law function"
+                             % (_name, src))
+        if isinstance(nd, _ast.Constant) and not isinstance(nd.value, (int, float)):
+            raise ValueError("%s: %r — only numbers in a law" % (_name, src))
+    code = compile(tree, "<law>", "eval")
+    g = dict(env)
+    g["__builtins__"] = {}
+
+    def f(x, t=0.0):
+        return float(eval(code, g, {"x": float(x), "t": float(t)}))
+    try:
+        f(0.0, 0.0)
+    except (ValueError, ZeroDivisionError, OverflowError):
+        pass                               # a law may be undefined at 0 — fine
+    except Exception as exc:
+        raise ValueError("%s: %r fails (%s)" % (_name, src, exc))
+    return f
+
+
+def _cam_table(_table="", _xs=None, _ys=None, _name="coupling"):
+    \"\"\"`x:y, …` (or two wired lists) -> sorted (xs, ys), or None.\"\"\"
+    if _xs is not None and _ys is not None:
+        xs = [float(v) for v in (_xs if isinstance(_xs, (list, tuple)) else [_xs])]
+        ys = [float(v) for v in (_ys if isinstance(_ys, (list, tuple)) else [_ys])]
+        if len(xs) != len(ys):
+            raise ValueError("%s: xs and ys must be the same length (%d vs %d)"
+                             % (_name, len(xs), len(ys)))
+        pairs = list(zip(xs, ys))
+    else:
+        pairs = []
+        for tok in str(_table or "").replace(";", ",").replace("\\n", ",").split(","):
+            tok = tok.strip().replace("−", "-")
+            if not tok:
+                continue
+            if ":" not in tok:
+                raise ValueError("%s: table entry %r is not `x:y`" % (_name, tok))
+            a, b = tok.split(":", 1)
+            pairs.append((float(a), float(b)))
+    if not pairs:
+        return None
+    if len(pairs) < 2:
+        raise ValueError("%s: a table needs at least two points" % _name)
+    pairs.sort(key=lambda p: p[0])
+    return [p[0] for p in pairs], [p[1] for p in pairs]
+
+
+def _coupling(_source=None, _of="turn", _law_src="x", _table="", _xs=None,
+              _ys=None, _id=None, _name=None):
+    \"\"\"One joint value as a FUNCTION of another's — a plan, wired where a
+    Keyframes goes (a Joint's `turn` or `slide`). A cam, a slide that follows a
+    hinge non-linearly, a variable ratio. With no source it is a function of
+    time. Compiled here so a bad law fails on this node, not in the Mechanism.\"\"\"
+    name = str(_name or _id or "coupling")
+    if _source is not None and not (isinstance(_source, dict)
+                                    and _source.get("_noodle_joint")):
+        raise ValueError("%s: `source` takes a Joint (or nothing, for time)" % name)
+    of = str(_of or "turn").lower()
+    if of not in ("turn", "slide"):
+        raise ValueError("%s: `of` is turn or slide" % name)
+    tab = _cam_table(_table, _xs, _ys, name)
+    if tab is None:
+        _law(_law_src, name)               # validate now
+    return {"kind": "coupling", "id": _id, "name": name, "source": _source,
+            "of": of, "law": None if tab else str(_law_src), "table": tab}
+
+
+def _coupling_fn(_plan):
+    \"\"\"A Coupling plan -> f(x, t).\"\"\"
+    import numpy as _np
+    if _plan.get("table"):
+        xs, ys = _plan["table"]
+        return lambda x, t=0.0: float(_np.interp(float(x), xs, ys))
+    return _law(_plan["law"], _plan.get("name") or "coupling")
 
 
 def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
@@ -3157,6 +3345,11 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         seen.add(key)
         J.append(j)
         stack += [x for x in (j.get("follows"), j.get("parent")) if x is not None]
+        for w_ in ("turn", "slide"):          # a Coupling's source joins too
+            pl_ = j.get(w_)
+            if (isinstance(pl_, dict) and pl_.get("kind") == "coupling"
+                    and pl_.get("source") is not None):
+                stack.append(pl_["source"])
     if not J:
         return {"bodies": [], "report": "Mechanism: no joints wired.", "clash": None,
                 "trace": {}}
@@ -3186,7 +3379,27 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
 
     # tracks ------------------------------------------------------------------
     turn_f, slide_f, ends = [None] * nb, [None] * nb, [0.0]
+    # LAWS: one joint value as a function of another's, solved inside the frame
+    # (a Coupling with a source, and the pitch of a screw). (target k, target
+    # dof, source k or None, source dof, f(x, t), label)
+    LAWS = []
     for k, j in enumerate(J):
+        for w_ in ("turn", "slide"):
+            pl_ = j.get(w_)
+            if (isinstance(pl_, dict) and pl_.get("kind") == "coupling"
+                    and pl_.get("source") is not None):
+                sk_ = ix(pl_["source"])
+                LAWS.append((k, w_, sk_, pl_["of"], _coupling_fn(pl_),
+                             "%s.%s = %s of %s.%s" % (
+                                 j["name"], w_, ("table(x)" if pl_.get("table")
+                                                 else pl_["law"]),
+                                 J[sk_]["name"], pl_["of"])))
+                j = dict(j)
+                j[w_] = None                # not on a clock
+        if j["kind"] == "screw":
+            pt_ = j["pitch"]
+            LAWS.append((k, "slide", k, "turn", (lambda x, t=0.0, p=pt_: p * x / 360.0),
+                         "%s.slide = %g mm/rev × turn (screw)" % (j["name"], pt_)))
         f, e = _scalar_track(j.get("turn"), N[k], "turn")
         if f is not None:
             turn_f[k] = f
@@ -3201,7 +3414,53 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     T = float(_duration) if float(_duration) > 0 else (max(ends) or 4.0)
     Ttot = T + max(0.0, float(_hold))
     t = max(0.0, min(float(_t), 1.0))
-    drivers = [k for k in range(nb) if turn_f[k] is not None or J[k]["kind"] == "fixed"]
+    # A prismatic joint is LOCKED in turn: it starts the frame decided at 0, so a
+    # gear or a follow that tries to turn it is a CONFLICT, not a rotation.
+    drivers = [k for k in range(nb) if turn_f[k] is not None
+               or J[k]["kind"] in ("fixed", "prismatic")]
+    LIM = [J[k].get("limits") or {"turn": None, "slide": None} for k in range(nb)]
+    lim_hold, lim_past = {}, {}          # (k, dof) -> [(tau, asked/value)]
+
+    def clamp(k, which, v, tau):
+        \"\"\"Stop a DECIDED value at its limit, and remember that it was asked
+        for more. v in degrees (turn) or mm (slide).\"\"\"
+        lim = LIM[k].get(which)
+        if not lim:
+            return v
+        lo, hi = lim
+        c = v
+        if lo is not None and c < lo:
+            c = lo
+        if hi is not None and c > hi:
+            c = hi
+        if abs(c - v) > 1e-9:
+            lim_hold.setdefault((k, which), []).append((tau, v))
+        return c
+
+    # the laws as a graph between degrees of freedom: a cycle is an assembly
+    # error (x = f(y), y = g(x) has no order to solve it in), found here once.
+    LAW_ORDER, lstate = [], {}
+    tgt_of = {}
+    for li, L in enumerate(LAWS):
+        if (L[0], L[1]) in tgt_of:
+            raise ValueError("%s: its %s is set by two laws" % (J[L[0]]["name"], L[1]))
+        tgt_of[(L[0], L[1])] = li
+
+    def lvisit(li):
+        if lstate.get(li) == 2:
+            return
+        if lstate.get(li) == 1:
+            raise ValueError("couplings form a loop through %s — a value cannot "
+                             "depend on itself" % LAWS[li][5])
+        lstate[li] = 1
+        dep = tgt_of.get((LAWS[li][2], LAWS[li][3]))
+        if dep is not None:
+            lvisit(dep)
+        lstate[li] = 2
+        LAW_ORDER.append(li)
+    for li in range(len(LAWS)):
+        lvisit(li)
+    LAWT = {L[0] for L in LAWS if L[1] == "turn"}     # turns a law will decide
 
     follow_edges = []
     for k, j in enumerate(J):
@@ -3315,6 +3574,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
             for e in adj[i]:
                 if e[0] == "f":
                     j, val = e[1], TH[i] * e[2]
+                    if j in LAWT and j not in done:
+                        continue                   # its law decides it
                     if j in done:
                         if abs(TH[j] - val) > 1e-6:
                             conflicts.setdefault((J[i]["name"], J[j]["name"]), tau)
@@ -3323,6 +3584,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 else:
                     src, dst, fr, key = e[1], e[2], e[3], e[4]
                     j = dst[0]
+                    if j in LAWT and j not in done:
+                        continue                   # its law decides it
                     d, pitch = gear_delta(src, dst, TH, S)
                     if j in done:
                         if key not in engaging and abs(d) > 1e-6:
@@ -3351,7 +3614,7 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
             for j in (pn["a"], pn["b"]):
                 k = ix(j) if j is not None else -1
                 while k >= 0:
-                    if k not in done:
+                    if k not in done and k not in LAWT:
                         U.add(k)
                     k = PAR[k]
         U = sorted(U)
@@ -3405,20 +3668,73 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         nonlocal prev_keys
         tc = min(tau, T)
         for k in range(nb):
-            S[k] = float(slide_f[k](tc)) if slide_f[k] else 0.0
+            S[k] = clamp(k, "slide", float(slide_f[k](tc)), tau) if slide_f[k] else 0.0
         for k in drivers:
-            TH[k] = math.radians(float(turn_f[k](tc))) if turn_f[k] else 0.0
+            TH[k] = (math.radians(clamp(k, "turn", float(turn_f[k](tc)), tau))
+                     if turn_f[k] else 0.0)
+        done = set(drivers)
+        applied = set()
+
+        def laws(final=False):
+            \"\"\"Apply every law whose source is decided (all that remain when
+            final). Returns (how many applied, bodies whose TURN they decided).\"\"\"
+            n_ap, roots = 0, []
+            for li in LAW_ORDER:
+                if li in applied:
+                    continue
+                k, which, sk, of, fn, label = LAWS[li]
+                if not final:
+                    if of == "turn" and sk not in done:
+                        continue
+                    if of == "slide" and tgt_of.get((sk, "slide")) not in (None, *applied):
+                        continue
+                x = math.degrees(TH[sk]) if of == "turn" else S[sk]
+                v = clamp(k, which, fn(x, tc), tau)
+                applied.add(li)
+                n_ap += 1
+                if which == "slide":
+                    S[k] = v
+                else:
+                    val = math.radians(v)
+                    if k in done:
+                        if abs(TH[k] - val) > 1e-6:
+                            conflicts.setdefault((J[sk]["name"], J[k]["name"]), tau)
+                        continue
+                    TH[k] = val
+                    done.add(k)
+                    roots.append(k)
+            return n_ap, roots
+
+        # laws fed by drivers alone go first: a slide they decide can take a
+        # gear in or out of mesh, which is read next
+        _n0, roots0 = laws()
         pairs = live_pairs(poses(TH, S))
         keys = {pkey(pr) for pr in pairs}
         for gone in set(engaging) - keys:
             engaging.pop(gone)
         new = keys - prev_keys
-        done = set(drivers)
-        propagate(list(drivers), pairs, done, new, first, tau)
+
+        def settle(roots):
+            propagate(roots, pairs, done, new, first, tau)
+            while True:
+                n_ap, more = laws()
+                if not n_ap:
+                    break
+                propagate(more, pairs, done, new, first, tau)
+        settle(list(drivers) + roots0)
         solved = close_loops(done, tau)
         if solved:
             done |= solved
-            propagate(sorted(solved), pairs, done, new, first, tau)
+            settle(sorted(solved))
+        _n, rest_ = laws(final=True)      # sources nothing decided keep their value
+        if rest_:
+            propagate(rest_, pairs, done, new, first, tau)
+        for k in range(nb):               # a TRANSMITTED value cannot be stopped
+            for which, val in (("turn", math.degrees(TH[k])), ("slide", S[k])):
+                lim = LIM[k].get(which)
+                if lim and ((lim[0] is not None and val < lim[0] - 1e-6)
+                            or (lim[1] is not None and val > lim[1] + 1e-6)):
+                    lim_past.setdefault((k, which), []).append((tau, val))
         prev_keys = keys
         return pairs
 
@@ -3557,6 +3873,23 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         if slide_f[k] is not None:
             drv.append("%s slides" % nm(k))
     lines.append("drivers: " + (", ".join(drv) if drv else "none — nothing will move"))
+    for li in LAW_ORDER:
+        lines.append("coupling: " + LAWS[li][5])
+
+    def _span(hs):
+        return "t %.3f–%.3f" % (hs[0][0] / Ttot, hs[-1][0] / Ttot)
+    for (k, which), hs in sorted(lim_hold.items()):
+        unit = "°" if which == "turn" else " mm"
+        far = max(hs, key=lambda h: abs(h[1]))
+        lines.append("LIMIT %s %s held at its stop %s, %d frames (asked up to %.2f%s)"
+                     % (nm(k), which, _span(hs), len(hs), far[1], unit))
+    for (k, which), hs in sorted(lim_past.items()):
+        unit = "°" if which == "turn" else " mm"
+        far = max(hs, key=lambda h: abs(h[1]))
+        lines.append("PAST LIMIT %s %s %s, %d frames, reaches %.2f%s — it is driven "
+                     "through gears/follows/pins, and a kinematic limit is not a force: "
+                     "limit the driver instead" % (nm(k), which, _span(hs), len(hs),
+                                                   far[1], unit))
     if pairs_b:
         lines.append("in mesh at t:")
         PO = PO_b
@@ -3571,6 +3904,11 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         lines.append("in mesh at t: no gear pairs")
     lines.append("angles at t: " + ", ".join(
         "%s %.1f°" % (nm(k), math.degrees(baked[0][k])) for k in range(nb)))
+    slid = [k for k in range(nb) if slide_f[k] is not None
+            or (k, "slide") in tgt_of or abs(baked[1][k]) > 1e-9]
+    if slid:
+        lines.append("slides at t: " + ", ".join(
+            "%s %.2f mm" % (nm(k), baked[1][k]) for k in slid))
     for tau, a, b, d in events:
         lines.append("engage t=%.3f (%.2f s): %s → %s, phase error %.2f° (%s)"
                      % (tau / Ttot, tau, a, b, d, _engage))
@@ -3613,6 +3951,9 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     # The kinematic table itself (seconds, degrees, mm per body): what an agent
     # or a test reads instead of decoding quaternions out of the keys plans.
     trace = {"names": [j["name"] for j in J], "times": times,
+             "couplings": [LAWS[li][5] for li in LAW_ORDER],
+             "limit_hold": {"%s|%s" % (nm(k), w): hs for (k, w), hs in lim_hold.items()},
+             "limit_past": {"%s|%s" % (nm(k), w): hs for (k, w), hs in lim_past.items()},
              "turn": [[math.degrees(rec[tau][0][k]) for tau in times] for k in range(nb)],
              "slide": [[rec[tau][1][k] for tau in times] for k in range(nb)],
              "events": events, "conflicts": sorted(conflicts), "open": misses,
@@ -6747,6 +7088,8 @@ class Transpiler:
         # Joint: which node DREW each shape of the body, for the same reason as a
         # Drop's container — the viewer gives each piece of the Mechanism's scene
         # its own colour and finish from it (body.owner).
+        if node.type == "Coupling":
+            subs["joint_name"] = repr(getattr(node, "title", None) or node.id)
         if node.type == "Joint":
             subs["shape_ids"] = repr([fn for (fn, _fs) in feeds.get("shape", [])])
             subs["joint_name"] = repr(getattr(node, "title", None) or node.id)

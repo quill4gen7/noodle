@@ -1,0 +1,390 @@
+{
+ "name": "hinge-slide",
+ "nodes": [
+  {
+   "id": "t",
+   "type": "NumberSlider",
+   "params": {
+    "value": 0.2,
+    "_ui": {
+     "value": {
+      "min": 0,
+      "max": 1,
+      "step": 0.005
+     }
+    }
+   },
+   "position": [
+    80.0,
+    150.0
+   ],
+   "parent": null,
+   "title": "Tempo"
+  },
+  {
+   "id": "pA",
+   "type": "ConstructPoint",
+   "params": {
+    "x": -38,
+    "y": 0,
+    "z": -2
+   },
+   "position": [
+    470.0,
+    150.0
+   ],
+   "parent": null
+  },
+  {
+   "id": "pB",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 38,
+    "y": 0,
+    "z": -2
+   },
+   "position": [
+    470.0,
+    467.0
+   ],
+   "parent": null
+  },
+  {
+   "id": "half_a",
+   "type": "Box",
+   "params": {
+    "width": 70,
+    "height": 150,
+    "depth": 4
+   },
+   "position": [
+    954.8,
+    321.60164835164846
+   ],
+   "parent": null,
+   "color": "#8a8f98",
+   "title": "Metà fissa"
+  },
+  {
+   "id": "half_b",
+   "type": "Box",
+   "params": {
+    "width": 70,
+    "height": 150,
+    "depth": 4
+   },
+   "position": [
+    954.8,
+    778.6016483516485
+   ],
+   "parent": null,
+   "color": "#d9a441",
+   "title": "Metà mobile"
+  },
+  {
+   "id": "barrel",
+   "type": "Box",
+   "params": {
+    "width": 3,
+    "height": 150,
+    "depth": 3
+   },
+   "position": [
+    470.0,
+    1101.0
+   ],
+   "parent": null,
+   "color": "#4a6fa5",
+   "title": "Barilotto"
+  },
+  {
+   "id": "piv",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    784.0
+   ],
+   "parent": null,
+   "title": "Asse cerniera"
+  },
+  {
+   "id": "ax",
+   "type": "Vector",
+   "params": {
+    "x": 0,
+    "y": -1,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    1558.0
+   ],
+   "parent": null,
+   "title": "Direzione cerniera (−y: si chiude verso l'alto)"
+  },
+  {
+   "id": "along",
+   "type": "Vector",
+   "params": {
+    "x": 1,
+    "y": 0,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    2124.0
+   ],
+   "parent": null,
+   "title": "Asse lungo della metà"
+  },
+  {
+   "id": "open",
+   "type": "KeyframeMotion",
+   "params": {
+    "keys": "0:0, 2:180, 3:180, 5:0",
+    "interp": "smooth"
+   },
+   "position": [
+    470.0,
+    1947.0
+   ],
+   "parent": null,
+   "title": "Apri / chiudi (gradi)"
+  },
+  {
+   "id": "j_frame",
+   "type": "Joint",
+   "params": {
+    "kind": "fixed",
+    "axis": "z"
+   },
+   "position": [
+    1254.8,
+    551.0574470172685
+   ],
+   "parent": null,
+   "title": "Telaio"
+  },
+  {
+   "id": "j_hinge",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute",
+    "turn_limits": "0:180"
+   },
+   "position": [
+    954.8,
+    1235.6016483516485
+   ],
+   "parent": null,
+   "title": "Cerniera"
+  },
+  {
+   "id": "law",
+   "type": "Coupling",
+   "params": {
+    "of": "turn",
+    "law": "4.7*sind(x)"
+   },
+   "position": [
+    1254.8,
+    1188.0574470172685
+   ],
+   "parent": null,
+   "title": "Scorrimento = 4,7·sin θ"
+  },
+  {
+   "id": "j_half",
+   "type": "Joint",
+   "params": {
+    "kind": "prismatic",
+    "slide_limits": "0:5"
+   },
+   "position": [
+    1554.8,
+    1111.6893116449878
+   ],
+   "parent": null,
+   "title": "Metà mobile"
+  },
+  {
+   "id": "mech",
+   "type": "Mechanism",
+   "params": {
+    "t": 0.35,
+    "check": 90
+   },
+   "position": [
+    1854.8,
+    976.5913352909845
+   ],
+   "parent": null,
+   "preview": true,
+   "title": "Telefono pieghevole"
+  },
+  {
+   "id": "rep",
+   "type": "Display",
+   "params": {},
+   "position": [
+    2154.8,
+    1109.5913352909845
+   ],
+   "parent": null,
+   "title": "Report"
+  },
+  {
+   "id": "note",
+   "type": "Note",
+   "params": {
+    "text": "Cerniera con scorrimento accoppiato (PLAN_MECHANISM.md, Fase 2)\n\nLa metà mobile gira attorno alla cerniera e INSIEME scorre lungo il proprio asse lungo di 4,7·sin θ: fuori a 90°, di nuovo dentro a 180°. Nessun perno fittizio: la Cerniera (revolute) è il padre, la Metà mobile (prismatic, direction = il suo asse lungo) è il figlio, e il Coupling dice che il suo scorrimento è una funzione dell'angolo della cerniera. Trascina Tempo."
+   },
+   "position": [
+    470.0,
+    3275.37012987013
+   ],
+   "parent": null,
+   "title": "Leggimi"
+  }
+ ],
+ "connections": [
+  {
+   "id": "l1",
+   "from_node": "pA",
+   "from_socket": "point",
+   "to_node": "half_a",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l2",
+   "from_node": "pB",
+   "from_socket": "point",
+   "to_node": "half_b",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l3",
+   "from_node": "half_a",
+   "from_socket": "result",
+   "to_node": "j_frame",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l4",
+   "from_node": "piv",
+   "from_socket": "point",
+   "to_node": "j_frame",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l5",
+   "from_node": "barrel",
+   "from_socket": "result",
+   "to_node": "j_hinge",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l6",
+   "from_node": "piv",
+   "from_socket": "point",
+   "to_node": "j_hinge",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l7",
+   "from_node": "ax",
+   "from_socket": "vector",
+   "to_node": "j_hinge",
+   "to_socket": "direction"
+  },
+  {
+   "id": "l8",
+   "from_node": "open",
+   "from_socket": "motion",
+   "to_node": "j_hinge",
+   "to_socket": "turn"
+  },
+  {
+   "id": "l9",
+   "from_node": "j_hinge",
+   "from_socket": "joint",
+   "to_node": "law",
+   "to_socket": "source"
+  },
+  {
+   "id": "l10",
+   "from_node": "half_b",
+   "from_socket": "result",
+   "to_node": "j_half",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l11",
+   "from_node": "piv",
+   "from_socket": "point",
+   "to_node": "j_half",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l12",
+   "from_node": "along",
+   "from_socket": "vector",
+   "to_node": "j_half",
+   "to_socket": "direction"
+  },
+  {
+   "id": "l13",
+   "from_node": "j_hinge",
+   "from_socket": "joint",
+   "to_node": "j_half",
+   "to_socket": "parent"
+  },
+  {
+   "id": "l14",
+   "from_node": "law",
+   "from_socket": "motion",
+   "to_node": "j_half",
+   "to_socket": "slide"
+  },
+  {
+   "id": "l15",
+   "from_node": "j_frame",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l16",
+   "from_node": "j_hinge",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l17",
+   "from_node": "j_half",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l18",
+   "from_node": "t",
+   "from_socket": "result",
+   "to_node": "mech",
+   "to_socket": "t"
+  },
+  {
+   "id": "l19",
+   "from_node": "mech",
+   "from_socket": "report",
+   "to_node": "rep",
+   "to_socket": "value"
+  }
+ ]
+}

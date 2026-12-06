@@ -115,7 +115,7 @@ def test_example_transpiles_with_owners_and_one_solve():
     src = transpile(g)
     j_in = next(l for l in src.splitlines() if "@node:j_in " in l)
     # every shape of the body names the node that drew it, in wiring order
-    assert "['in20', 'in30', 'sh_in'], 'j_in', 'Primario', None)" in j_in
+    assert "['in20', 'in30', 'sh_in'], 'j_in', 'Primario', None," in j_in
     calls = [l for l in src.splitlines() if "_mechanism(" in l and "def " not in l]
     assert len(calls) == 1                     # report and clash read the same plan
     assert "'clash'" in calls[0]
@@ -423,3 +423,183 @@ def test_a_planet_rides_its_carrier_and_rolls_on_a_fixed_sun():
 def test_pins_join_the_ghost_rule_like_joints():
     from cad_nodes.transpiler import _GEOMETRY_CARRIERS
     assert {"Joint", "Pin"} <= _GEOMETRY_CARRIERS
+
+
+# --- phase 2: typed joints, limits, couplings (PLAN_MECHANISM.md, Fase 2) ---
+def couple(source, law="x", of="turn", table="", name="cpl"):
+    return NS["_coupling"](source, of, law, table, None, None, name, name)
+
+
+def _q2m(q):
+    x, y, z, w = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def _hinge(keys="0:0, 1:180", law="4.7*sind(x)", **kw):
+    """The iPhone-Duo hinge (3dmodel4client, 2026-12-06): a half turns about
+    the pin and, at the same time, slides 4.7·sin θ along its OWN long axis."""
+    hinge = joint([_Shape()], "hinge", _axis="z", _pivot=(0, 0, 0),
+                  _kind="revolute", _turn=turns(keys))
+    half = joint([_Shape()], "half", _pivot=(0, 0, 0), _direction=(1, 0, 0),
+                  _kind="prismatic", _parent=hinge, _slide=couple(hinge, law), **kw)
+    return hinge, half
+
+
+def test_a_half_slides_out_as_its_hinge_opens_exactly():
+    hinge, half = _hinge()
+    out = solve([half])                      # the parent joins by itself
+    tr = out["trace"]
+    k, h = tr["names"].index("half"), tr["names"].index("hinge")
+    for i in range(0, len(tr["times"]), 9):
+        th = tr["turn"][h][i]
+        assert tr["slide"][k][i] == pytest.approx(4.7 * math.sin(math.radians(th)), abs=1e-9)
+    # and the composed WORLD pose is R(θ)·(p + s·x̂): the slide rides the turn
+    plan = out["bodies"][k]._noodle_anim          # one shape per body
+    p0 = np.array([30.0, 5.0, 0.0])
+    for i in range(0, len(plan["times"]), 11):
+        th = math.radians(tr["turn"][h][i])
+        s = 4.7 * math.sin(th)
+        Rz = np.array([[math.cos(th), -math.sin(th), 0], [math.sin(th), math.cos(th), 0], [0, 0, 1]])
+        want = Rz @ (p0 + [s, 0, 0])
+        got = _q2m(plan["quat"][i]) @ p0 + np.asarray(plan["pos"][i])
+        assert got == pytest.approx(want, abs=1e-9)
+    assert "coupling: half.slide = 4.7*sind(x) of hinge.turn" in out["report"]
+
+
+def test_a_cam_table_interpolates_and_holds_its_ends():
+    hinge, half = _hinge(keys="0:0, 1:120")
+    half["slide"] = couple(hinge, table="0:0, 30:1, 90:4, 100:4")
+    tr = solve([half])["trace"]
+    k, h = tr["names"].index("half"), tr["names"].index("hinge")
+    for i, th in enumerate(tr["turn"][h]):
+        want = float(np.interp(th, [0, 30, 90, 100], [0, 1, 4, 4]))
+        assert tr["slide"][k][i] == pytest.approx(want, abs=1e-9)
+
+
+def test_a_coupling_with_no_source_is_a_function_of_time():
+    j = joint([_Shape()], "osc", _axis="z", _pivot=(0, 0, 0),
+              _turn=couple(None, law="30*sind(360*x/2)"))
+    tr = solve([j], **{})["trace"]
+    assert at(tr, "osc", 0.5) == pytest.approx(30.0)
+    assert at(tr, "osc", 1.5) == pytest.approx(-30.0)
+
+
+def test_chained_couplings_solve_in_order_whatever_the_wiring_order():
+    a = joint([_Shape()], "a", _axis="z", _pivot=(0, 0, 0), _turn=turns("0:0, 1:90"))
+    b = joint([_Shape()], "b", _axis="z", _pivot=(50, 0, 0), _turn=couple(a, "2*x"))
+    c = joint([_Shape()], "c", _axis="x", _pivot=(0, 50, 0), _slide=couple(b, "x/10"))
+    tr = solve([c, b, a])["trace"]
+    k = tr["names"].index("c")
+    assert at(tr, "b", 1.0) == pytest.approx(180.0)
+    assert tr["slide"][k][-1] == pytest.approx(18.0)
+
+
+def test_couplings_that_depend_on_themselves_are_an_error():
+    a = joint([_Shape()], "a", _axis="z", _pivot=(0, 0, 0))
+    b = joint([_Shape()], "b", _axis="z", _pivot=(5, 0, 0), _turn=couple(a, "x"))
+    a["turn"] = couple(b, "x")
+    with pytest.raises(ValueError, match="couplings form a loop"):
+        solve([a, b])
+
+
+@pytest.mark.parametrize("law,msg", [
+    ("4.7*sin(theta)", "unknown name 'theta'"),
+    ("__import__('os')", "not a law function"),
+    ("x.real", "no Attribute"),
+    ("4.7*", "does not parse"),
+    ("", "empty"),
+])
+def test_a_bad_law_fails_on_its_own_node_and_says_what_is_allowed(law, msg):
+    with pytest.raises(ValueError, match=msg):
+        couple(None, law=law)
+
+
+def test_a_screw_advances_its_pitch_per_revolution():
+    nut = joint([_Shape()], "nut", _axis="z", _pivot=(0, 0, 0), _kind="screw",
+                _pitch=-1.25, _turn=turns("0:0, 1:720"))
+    tr = solve([nut])["trace"]
+    assert tr["slide"][0][-1] == pytest.approx(-2.5)
+    assert "screw" in solve([nut])["report"]
+
+
+@pytest.mark.parametrize("kw,msg", [
+    (dict(_kind="revolute", _slide=1.0), "revolute joint only turns"),
+    (dict(_kind="prismatic", _turn=1.0), "prismatic joint only slides"),
+    (dict(_kind="prismatic", _rpm=10.0), "prismatic joint only slides"),
+    (dict(_kind="screw"), "needs its `pitch`"),
+    (dict(_kind="screw", _pitch=1.0, _slide=1.0), "unwire `slide`"),
+    (dict(_pitch=1.0), "only used by kind screw"),
+    (dict(_kind="hinge"), "use free, revolute"),
+    (dict(_turn_limits="120"), "lo:hi"),
+    (dict(_turn_limits="90:10"), "minimum is above"),
+])
+def test_joint_kinds_and_limits_are_checked_when_built(kw, msg):
+    with pytest.raises(ValueError, match=msg):
+        joint([_Shape()], "j", _axis="z", _pivot=(0, 0, 0), **kw)
+
+
+def test_limits_parse_open_ends_and_unicode_minus():
+    lim = NS["_limits"]
+    assert lim("") is None
+    assert lim("−30:120") == (-30.0, 120.0)
+    assert lim(":90") == (None, 90.0)
+    assert lim("-5..") == (-5.0, None)
+
+
+def test_a_prismatic_joint_cannot_be_turned_by_a_gear():
+    a = joint([gear(20)], "A", _turn=turns("0:0, 1:90"))
+    b = joint([gear(20, center=(40, 0, 0))], "B", _kind="prismatic")
+    out = solve([a, b])
+    assert at(out["trace"], "B", 1.0) == 0.0
+    assert "CONFLICT" in out["report"]
+
+
+def test_a_decided_value_stops_at_its_limit_and_says_so():
+    hinge = joint([_Shape()], "hinge", _axis="z", _pivot=(0, 0, 0),
+                  _turn=turns("0:0, 1:150"), _turn_limits="0:120")
+    out = solve([hinge])
+    assert max(out["trace"]["turn"][0]) == pytest.approx(120.0)
+    assert "LIMIT hinge turn held at its stop" in out["report"]
+    assert "asked up to 150.00°" in out["report"]
+    # and a coupled slide is stopped where IT is decided
+    hinge, half = _hinge(_slide_limits=":3")
+    tr = solve([half])["trace"]
+    assert max(tr["slide"][tr["names"].index("half")]) == pytest.approx(3.0)
+
+
+def test_a_transmitted_value_past_its_limit_is_reported_not_cut():
+    a = joint([_Shape()], "a", _axis="z", _pivot=(0, 0, 0), _turn=turns("0:0, 1:90"))
+    b = joint([_Shape()], "b", _axis="z", _pivot=(9, 0, 0), _follows=a, _ratio=2.0,
+              _turn_limits=":100")
+    out = solve([a, b])
+    assert at(out["trace"], "b", 1.0) == pytest.approx(180.0)     # the chain holds
+    assert "PAST LIMIT b turn" in out["report"]
+
+
+def test_a_coupled_body_drives_the_gears_it_carries():
+    a = joint([_Shape()], "a", _axis="z", _pivot=(0, 0, 0), _turn=turns("0:0, 1:60"))
+    b = joint([gear(20)], "B", _turn=couple(a, "-x"))
+    c = joint([gear(30, center=(50, 0, 0))], "C")
+    tr = solve([a, b, c])["trace"]
+    assert at(tr, "B", 1.0) == pytest.approx(-60.0)
+    assert at(tr, "C", 1.0) - at(tr, "C", 0.0) == pytest.approx(40.0, abs=1e-6)
+
+
+def test_a_coupling_can_read_a_body_the_pins_solve():
+    media, dist, rod, pin = _finger("0:0, 1:90")
+    e = joint([_Shape()], "echo", _axis="z", _pivot=(200, 0, 0), _turn=couple(dist, "x"))
+    tr = solve([media, dist, rod, pin, e])["trace"]
+    assert tr["turn"][tr["names"].index("echo")] == pytest.approx(
+        tr["turn"][tr["names"].index("dist")], abs=1e-9)
+
+
+def test_the_coupling_node_is_registered_and_wires_into_a_joint():
+    d = catalog.get("Coupling")
+    assert d.category == "mechanism"
+    assert [s.name for s in d.outputs] == ["motion"]
+    j = catalog.get("Joint")
+    assert "direction" in [s.name for s in j.inputs]
+    kinds = next(p for p in j.params if p.name == "kind").options
+    assert kinds == ["free", "revolute", "prismatic", "screw", "fixed"]

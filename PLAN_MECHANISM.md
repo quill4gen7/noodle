@@ -260,3 +260,165 @@ Pin fra i portatori.
 Aperto: cremagliera e ingranaggi interni; giunti prismatici dentro gli anelli
 (biella-manovella: il Pin c'è, manca solo il caso nel solutore — `slide` oggi
 è sempre un driver); ruote coniche (assi non paralleli).
+
+---
+
+# Fase 2 — giunti tipati, accoppiamenti, collisioni misurate (2026-12-06)
+
+Origine: richiesta di quill («animazioni e misure delle collisioni per movimenti
+più complessi che sommino i movimenti, niente feature posticcia») e la risposta
+di un agente che fa modelli per clienti (sessione 3dmodel4client, cerniera iPhone
+Duo, grafo `iphone-duo-replica`). Il suo caso: una metà gira attorno a un perno e
+INSIEME scorre di s(θ) = 4,7·sin θ lungo il proprio asse. Ha dovuto:
+- approssimare con un pivot fittizio (0,1 mm di errore), perché Motion avanza
+  rotazione e traslazione sulla stessa fase lineare;
+- verificare le collisioni FUORI da noodle (shapely 2D, una execute + measure
+  per posa, set_param sullo slider);
+- trovare a mano, per bisezione, «lo scorrimento minimo senza compenetrazione per
+  ogni θ» (molla + camma).
+
+**La scoperta più utile: non sapeva che Mechanism esiste.** AGENT_HELP non ha un
+topic `mechanism` (cita il nodo una volta, a proposito di Check). Metà di quello
+che chiedeva — albero padre/figlio, perno che segue il padre, driver a keyframe,
+anelli chiusi, collisioni campionate con la posa di riposo come riferimento — è
+già qui sopra. Quindi il primo pezzo di questa fase è farlo TROVARE.
+
+## Cosa manca, confrontato con un CAD professionale
+
+| Concetto (Onshape mate / Fusion joint / SolidWorks motion) | Oggi | Fase 2 |
+|---|---|---|
+| Albero di corpi, trasformazioni composte | `Joint.parent` | — |
+| Perno che segue il padre | sì (pivot a riposo, viaggia col padre) | — |
+| Asse qualsiasi | solo `auto/x/y/z` | socket `direction` |
+| Tipo di giunto con i suoi gradi di libertà | implicito (turn e slide sullo stesso asse) | `kind` revolute / prismatic / cylindrical / screw (`pitch`) / fixed, validato |
+| Limiti | nessuno | `turn limits` / `slide limits`, fermo vero sul valore deciso, report sul valore trasmesso |
+| Accoppiamento lineare turn→turn | `follows` × `ratio` | — |
+| **Accoppiamento come FUNZIONE** (camma, s = f(θ), rapporto variabile, tra dof diversi) | no | nodo **`Coupling`**: espressione o tabella, da un dof di un giunto (o dal tempo) a turn/slide di un altro |
+| Driver nel tempo | Keyframes, Motion, rpm | (Coupling senza sorgente = espressione del tempo) |
+| Anelli chiusi | `Pin`, Gauss-Newton | prismatici dentro gli anelli: dopo |
+| Collisioni campionate | volume per coppia + intervallo, riposo a parte | profondità, punto, prima collisione, gioco minimo nel tempo, coppie ignorate/attese → fase 3 |
+
+## Le scelte, e perché
+
+1. **Un accoppiamento è un PIANO, come Keyframes e Motion, non un parametro del
+   giunto.** `Coupling` produce un dato che si collega in `turn` o `slide` di un
+   Joint, esattamente dove oggi va un Keyframes. Così «il valore di un giunto è
+   funzione del tempo» e «è funzione di un altro giunto» hanno la stessa forma,
+   e un giunto non si riempie di parametri per ogni caso. Il caso iPhone diventa
+   `Joint(scorre, parent=cerniera, direction=asse della metà, slide=Coupling(
+   source=cerniera, of=turn, law="4.7*sind(x)"))` — una riga, esatto.
+2. **Espressione in un linguaggio chiuso**, non Python libero: `ast` con una
+   whitelist (aritmetica, confronti, `if/else`, `sin…` in radianti e `sind…` in
+   GRADI, `sqrt abs min max clamp…`, nomi `x` = valore della sorgente in gradi o
+   mm, `t` = secondi). Il worker esegue già codice arbitrario (CodeBlock): non è
+   sicurezza, è che un nome sbagliato deve dare un errore che elenca i nomi
+   validi, non un NameError a metà del solve. Gradi espliciti (`sind`) perché
+   `sin(x)` con x in gradi sbaglia senza dirlo.
+3. **Tabella (camma)** come alternativa all'espressione: `x:y, …` o due liste
+   cablate (calcolate da un CodeBlock), interpolazione lineare, estremi tenuti.
+4. **Ordine nel fotogramma.** Gli accoppiamenti formano un grafo fra gradi di
+   libertà (turn/slide di ogni corpo). Per fotogramma: driver → propagazione
+   (ingranaggi, follows) → accoppiamenti la cui sorgente è nota → di nuovo
+   propagazione dai corpi appena decisi, finché non cambia niente → anelli (Pin)
+   → ancora propagazione + accoppiamenti. Un ciclo di accoppiamenti è un errore
+   al montaggio, non un fotogramma sbagliato.
+5. **La vite non passa da Coupling**: un giunto non può cablarsi su sé stesso
+   (ciclo nel grafo). `kind screw` + `pitch` (mm per giro): slide += pitch·turn/360.
+6. **Limiti: fermo dove il valore si DECIDE, avviso dove si TRASMETTE.** Un
+   driver o un accoppiamento oltre il limite viene fermato al limite e il report
+   lo dice (intervallo, valore chiesto). Un valore trasmesso da ingranaggi, follows
+   o Pin non si può tagliare senza rompere la catena: lì il report scrive `PAST
+   LIMIT`. La cinematica non ha forze; un fermo che rimbalza è fisica (Drop).
+7. **Tipi validati al montaggio**: revolute con `slide` cablato, prismatic con
+   `turn`/`rpm`, screw senza `pitch` → errore che dice cosa usare. Un prismatico
+   non può essere fatto girare da un ingranaggio: CONFLICT, non una rotazione.
+   `free` resta il default e si comporta come prima (compatibilità con gli
+   esempi e i grafi salvati).
+
+## Ordine
+
+1. **Giunti tipati + limiti + asse qualsiasi** (Joint) e **`Coupling`**
+   (nodo nuovo), nel solve di `_mechanism`. Test pure-Python sul caso iPhone
+   (s = 4,7·sin θ contro la formula), camma a tabella, ciclo, limiti, vite,
+   prismatico spinto da un ingranaggio.
+2. **AGENT_HELP topic `mechanism`**: come si monta un assieme che si muove,
+   con il caso cerniera+scorrimento come esempio. Esempio `hinge-slide`.
+3. **Collisioni misurate** (fase 3): profondità media (2V/A dell'intersezione)
+   e baricentro dell'intersezione; «prima collisione a t=… (θ=…) fra A e B»;
+   gioco minimo per coppia nel tempo (`Manifold.min_gap`, finestra limitata);
+   nodo `Contact`/`Clearance` (a, b, `ignore` | `expected` | `clearance ≥ g`)
+   da cablare nel Mechanism come un Pin; report numerico per Check.
+4. **Corsa fino al contatto** e **posa risolta per contatto** lungo UN grado di
+   libertà libero (bisezione sul volume d'intersezione, partendo dal fotogramma
+   prima): «fino a che angolo arriva», la molla con la camma.
+5. **Inviluppo spazzato** come nodo (unione delle pose di un corpo, nel
+   riferimento di un altro corpo → solido/mesh): la tasca da scavare.
+6. **Sezione animata** in /view (piano fisso, segue t) e grafico del gioco sotto
+   la timeline con i marker delle collisioni.
+7. Esportazione nella posa di riposo indipendente dallo slider; glTF animato.
+   Vincoli chiusi con prismatici; ingranaggi interni e cremagliera.
+
+Cinematica e fisica restano separate: un giunto non diventa mai fisico per
+calcolare un contatto; pybullet (Drop) resta per gli oggetti sciolti.
+
+## Registro della fase 2, punti 1 e 2 (2026-12-06)
+
+Branch `feat/kinematics` (worktree `~/projects/noodle-kinematics`), da
+`feat/agent-autonomy`.
+
+- **Joint**: socket `direction`; `kind` free / revolute / prismatic / screw /
+  fixed, validato in `_joint` (9 casi d'errore, ognuno dice cosa usare);
+  `pitch`; `turn limits` / `slide limits` (`_limits`: `lo:hi`, estremi aperti,
+  meno unicode). Default invariati: i grafi salvati transpilano uguale a parte
+  gli argomenti con nome aggiunti in coda.
+- **Coupling** (nuovo nodo): `_law` compila l'espressione con una whitelist di
+  `ast` (un nome sbagliato elenca quelli validi; `__import__`, attributi,
+  stringhe rifiutati), `_cam_table` per la camma, `_coupling` valida sul nodo
+  stesso. Senza sorgente → `_scalar_track` lo tratta come funzione del tempo.
+- **Solve**: gli accoppiamenti con sorgente e il passo delle viti sono LEGGI fra
+  gradi di libertà; ordine topologico calcolato una volta (ciclo → errore,
+  due leggi sullo stesso valore → errore). Nel fotogramma: driver → leggi che
+  dipendono solo dai driver (PRIMA di leggere gli ingranaggi in presa, perché
+  uno scorrimento deciso da una legge può portare una ruota in presa) →
+  propagazione ↔ leggi finché non cambia niente → Pin → ancora → leggi rimaste
+  coi valori correnti. La propagazione non scrive mai un turn che una legge
+  possiede (lo salta finché la legge non l'ha deciso; poi un disaccordo è
+  CONFLICT), e il solutore dei Pin non lo tratta come libero. Un prismatico
+  parte deciso a 0 di rotazione: un ingranaggio che lo fa girare = CONFLICT.
+- **Report**: `coupling:` per legge, `slides at t:`, `LIMIT` (fermato dove si
+  decide, con il valore chiesto), `PAST LIMIT` (trasmesso oltre). `trace` ha
+  `couplings`, `limit_hold`, `limit_past`.
+- **AGENT_HELP**: topic `mechanism` + un paragrafo nel ciclo principale
+  («movimenti che si sommano o dipendono l'uno dall'altro non sono il lavoro di
+  Animate»). È questo che mancava all'agente dei clienti.
+- **Esempio `hinge-slide`**: telaio fisso, cerniera revolute su `direction`
+  (0,−1,0) con limiti 0:180, metà mobile prismatic figlia della cerniera con
+  `direction` (1,0,0) e `slide = Coupling(4.7*sind(x))`, limiti 0:5.
+
+Misure (container usa e getta sul worktree, 4 GB):
+- solve 0,14–0,33 s per 301 fotogrammi + 91 di controllo collisioni;
+- a θ = 90° `cad_measure` dà la metà mobile in x 0…4, z **7,7…77,7** — cioè
+  3 mm di distanza dal perno + 4,7 di scorrimento, esatto; screenshot a 28°,
+  90°, 180° guardati: la metà sale scorrendo e torna dentro chiusa;
+- nessuna collisione in movimento; nessun errore JS nell'editor (Joint e
+  Coupling caricati con i loro widget, `readonly=1`).
+
+Test (`tests/test_mechanism.py`, 29 → 56): la posa nel MONDO della metà è
+R(θ)·(p + s·x̂) con s = 4,7·sin θ a 1e-9 (non solo il valore dello
+scorrimento: la composizione padre/figlio); camma; legge del tempo; catena di
+leggi cablata al contrario; ciclo; leggi sbagliate; vite (−1,25 mm/giro × 2
+giri = −2,5); tipi e limiti; prismatico contro ingranaggio; LIMIT e PAST LIMIT;
+legge che fa girare un corpo con ingranaggi (il condotto segue a −z1/z2);
+legge che legge un corpo risolto dai Pin (il dito). Suite intera: 1263 passati.
+
+`tests/fixtures/node_sizes.json`: ricatturati dal browser Joint (422 → 562) e
+Coupling (170). La stessa cattura dà CodeBlock 374 contro 350 in fixture e
+modello: uno scarto già presente, non toccato da questo lavoro (lasciato com'era,
+da guardare a parte).
+
+Aperto, in ordine: fase 3 (collisioni misurate: profondità, punto, prima
+collisione, gioco minimo nel tempo, coppie ignorate/attese), corsa fino al
+contatto e posa risolta per contatto, inviluppo spazzato, sezione animata.
+Uno scorrimento deciso da una legge che dipende da un corpo mosso dagli
+ingranaggi viene applicato DOPO aver letto le coppie in presa del fotogramma:
+per un cambio comandato da una camma la presa si aggiorna al fotogramma dopo.
