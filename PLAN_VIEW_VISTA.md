@@ -111,7 +111,7 @@ Due cose emerse dalle prove:
   `#b-ortho` e `#m-ortho` tolti.
 - `snapshot()` con la Vista predefinita.
 
-**F2 — Stili**
+**F2 — Stili** — ✅ **fatta** (ramo `feat/vv-f2`, 2026-12-07). API: `setVista({style, edges})`, `VISTA_STYLE`, `styleMaterial` / `baseColorOf`, `sharpEdgesJob` / `edgeVerdict`, `edgeStatus()` / `prepareEdges()` / `whenEdges()`, `styleThumbs()`, `setViewInset()`. Precedenza: l'🎨 Aspetto del pezzo vince sempre; la finitura congelata nel grafo vale solo in Realistico. Spigoli saltati sopra 150k triangoli o su rumore da scansione. Più il foglio compatto sul telefono (≤45%, il pezzo si alza sopra il foglio). Guida §9c.
 - `viewer.js`: `setStyle('real'|'clean'|'clay'|'xray'|'wire', {edges})` sopra a
   `restylePreview`; spigoli in idle con cache e soglia; precedenza dell'Aspetto per pezzo.
 - miniature vere degli stili: render offscreen 96 px del pezzo aperto alla prima apertura.

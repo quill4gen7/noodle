@@ -2289,7 +2289,7 @@ result while the workflow moves on.
   `_tick` clears the dirty flag BEFORE it draws, so a hook that runs inside the
   frame (`scene.onBeforeRender`) and asks for another one gets it.
 - **👁 Vista — how the part is LOOKED AT** (`PLAN_VIEW_VISTA.md`, F1 done:
-  Sfondo / Piano / Camera; F2 Stili, F3 editor + `/screenshot` still to do).
+  Sfondo / Piano / Camera; F2 done: Stili; F3 editor + `/screenshot` to do).
   The look is in `viewer.js` (one renderer): `setVista({bg, floor, under,
   axes, headlight})` / `getVista()` / `refloor()` / `viewFrom(name, {box})`;
   the UI is `webui/view-vista.js` (👁 button top-left, popover / bottom sheet
@@ -2311,6 +2311,34 @@ result while the workflow moves on.
   in `previewGroup`. The contact shadow switches `renderer.shadowMap` on only
   while it is the floor (a ~0-intensity light that only casts); its shadow is of
   the WHOLE piece even under ✂ (no `clipShadows`), caps are unaffected.
+  **Stile (F2)**: `setVista({style: 'real'|'clean'|'clay'|'xray'|'wire', edges})`
+  (`VISTA_STYLE`); tokens `clean clay xray wire real edges noedges` in the same
+  hash/localStorage grammar (non-defaults only, F1 links read the same). The
+  style restyles the materials each piece ALREADY wears (`styleMaterial`, the
+  original kept in `userData.styleBase` — read it with `baseColorOf(m)`, never
+  `m.color`, or a clay piece reports grey): no mesh is rebuilt, and
+  `renderPreviews` / timeline / hide-solo / ✂ keep it (`_restyle` runs after
+  each render). **Precedence**: a 🎨 Aspetto material (`userData.lookMat`, set
+  by view-look.js) is never touched — the piece's own look wins in every style;
+  the finish frozen in the graph (glass/emissive/metal from the editor) shows
+  on Realistico only — Pulito/Argilla/Raggi X/Fil di ferro override it, so no
+  bloom outside Realistico unless a 🎨 look asks for emissive. **Spigoli**:
+  `sharpEdgesJob` (pure generator: weld at 1e-4, 30° dihedral + open borders)
+  runs in idle slices, cached per geometry (WeakMap), as a `LineSegments`
+  child with `raycast = () => {}`, groups mapped to the piece's material
+  groups; they are clipped by ✂ with their piece and are not in the stencil
+  caps. Skipped (`edgeVerdict`, reported by `edgeStatus().skipped` and in the
+  panel as «scansione: niente spigoli») over 150k triangles or when the edge
+  graph looks like scan noise (many dangling ends / a web of short chains).
+  Faces get `polygonOffset` 2/4 while edges show (1/1 lost every edge of the
+  550 mm Lack table). Panel: «Stile» row first — five chips drawn from the open
+  part (`styleThumbs({size:96})`, a corner square of the same renderer, one
+  style per frame, cached per bg+edges), «Spigoli» box (Realistico only), key
+  **S** / Shift+S cycles (not while drawing), button «👁 Vista · Pulito».
+  `snapshot()` stays on `VISTA_THUMB` = style real, no edges. Phone: the sheet
+  is ≤45% high and scrolls, cameras/styles scroll sideways, `▦◐∅` and ✎ Disegna
+  hide while it is open, and `setViewInset(px)` shifts the picture up
+  (`camera.setViewOffset`) above the sheet and the ▶ bar.
 - **✂ Sezione — one plane, the cut face hatched** (`PLAN_VIEW_SECTION.md` §1
   phase 1). ONE state, two ways in: ✂ beside Tutti/Inverti/Inquadra (key X,
   floating X/Y/Z · slider · ⇄ · ✕ bar) and the `section` tool in ✎ Disegna's
