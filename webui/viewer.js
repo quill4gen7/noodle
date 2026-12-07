@@ -36,6 +36,42 @@ function niceStep(x) {
   const base = Math.pow(10, Math.floor(Math.log10(x))), f = x / base;
   return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * base;
 }
+// ── 👁 Vista: how the part is LOOKED AT (PLAN_VIEW_VISTA) ──
+//   bg        dark | light | studio
+//   floor     grid (adaptive, faded) | shadow (contact shadow only) | none
+//   under     the floor sits at the part's lowest point, not at Z=0
+//   axes      the axes and the red origin dot
+//   headlight the key light follows the camera (no dark side)
+// VISTA_VIEW is /view's default; VISTA_THUMB what every snapshot() draws with.
+// The editor never calls setVista (yet — F3) and keeps its fixed grid at Z=0.
+export const VISTA_VIEW = Object.freeze({ bg: 'dark', floor: 'grid', under: true, axes: false, headlight: false });
+export const VISTA_THUMB = Object.freeze({ bg: 'dark', floor: 'none', under: true, axes: false, headlight: false });
+export const VISTA_BG = ['dark', 'light', 'studio'];
+export const VISTA_FLOOR = ['grid', 'shadow', 'none'];
+// camera presets: the direction FROM the target TO the camera (Z-up). Iso is
+// front-RIGHT-top like cad_nodes/screenshot.py (a front-left iso mirrors text).
+// Top/bottom lean a hair towards -Y so «up» on screen stays +Y and OrbitControls
+// is not asked to look down its own pole.
+export const VIEW_DIRS = {
+  iso: [1, -1, 1], front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0],
+  top: [0, -1e-3, 1], bottom: [0, -1e-3, -1],
+};
+// The adaptive floor grid, pure: step 1-2-5 from the part's footprint,
+// half-extent ~1.1× it (the floor spans ~2.2× the part, faded from 40%
+// of the way out), rounded to the step, centre snapped to the step.
+// `box` = {min:[x,y,z], max:[x,y,z]}. tests/ui/view-vista.test.cjs runs it.
+export function floorPlan(box, under = true) {
+  const sx = box.max[0] - box.min[0], sy = box.max[1] - box.min[1], sz = box.max[2] - box.min[2];
+  const md = Math.max(sx, sy, sz * 0.5, 1e-3);
+  const step = niceStep(md / 8);
+  const half = Math.max(Math.ceil(md * 1.1 / step), 4) * step;
+  const cx = Math.round((box.min[0] + box.max[0]) / 2 / step) * step;
+  const cy = Math.round((box.min[1] + box.max[1]) / 2 / step) * step;
+  const diag = Math.hypot(sx, sy, sz) || md;
+  // a hair below the part, so the floor never z-fights its bottom face
+  const z = under ? box.min[2] - diag * 2e-3 : 0;
+  return { step, half, cx, cy, z, diag };
+}
 // tick label: round off float dust, no trailing zeros ("40", "2.5", "-10")
 function fmtTick(v) { return Math.abs(v) < 1e-6 ? '0' : String(Math.round(v * 1000) / 1000); }
 
@@ -479,14 +515,24 @@ export class CadViewer {
     const grid = new THREE.GridHelper(200, 40, 0x2a3346, 0x161b25);
     grid.rotation.x = Math.PI / 2; scene.add(grid);
     // origin marker so (0,0,0) is always visible even when shapes move off it
-    scene.add(new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xe94560 })));
+    const origin = new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xe94560 }));
+    origin.raycast = () => {};
+    scene.add(origin);
+    this._origin = origin;               // goes with the axes (Vista: «Assi e origine»)
     const previewGroup = new THREE.Group(); scene.add(previewGroup);
     const ax = new THREE.AxesHelper(20); ax.material.transparent = true; ax.material.opacity = .6; scene.add(ax);
     this.axes = ax;                      // scene furniture: hidden in thumbnails
     scene.add(new THREE.AmbientLight(0x404060, 1.1));
     const key = new THREE.DirectionalLight(0xffffff, 2); key.position.set(40, 60, 80); scene.add(key);
+    scene.add(key.target);               // the headlight aims it at the orbit target
     const fill = new THREE.DirectionalLight(0x8888cc, .8); fill.position.set(-40, -20, 40); scene.add(fill);
+    this._key = key;
+    this._background0 = new THREE.Color(background);
+    // 👁 Vista (setVista): null = the editor's look, untouched — the fixed grid
+    // at Z=0, axes, origin. A page that calls setVista() takes over the floor.
+    this._vista = null;
+    this.floorBoxOf = null;              // page hook: () => Box3 the floor stands under
 
     this._fov = 40;
     const camera = new THREE.PerspectiveCamera(this._fov, c.clientWidth / c.clientHeight, .1, 5000);
@@ -573,7 +619,8 @@ export class CadViewer {
     this._mouse = new THREE.Vector2();
 
     // A user-driven orbit exits the inspect grid (but keeps the projection).
-    controls.addEventListener('start', () => { this._pendingInspect = false; this._hideInspectGrid(); });
+    // (and stops a viewFrom() flight: the hand wins)
+    controls.addEventListener('start', () => { this._pendingInspect = false; this._hideInspectGrid(); this._camAnim = null; });
 
     canvas.addEventListener('dblclick', () => this.frame());
     this._loop();
@@ -591,7 +638,8 @@ export class CadViewer {
         this._enterInspectFromView();
       }
       this._wasAnimating = anim;
-      const moving = this.controls.update();
+      const flying = this._camAnim ? this._stepCamAnim() : false;   // viewFrom()
+      const moving = this.controls.update() || flying;
       // the flag is cleared BEFORE drawing: a page hook that runs inside the
       // frame (scene.onBeforeRender — the plates easing aside, view-plates.js)
       // and asks for the next one must get it. Cleared after, its request was
@@ -636,6 +684,7 @@ export class CadViewer {
       this.camera.layers.mask = mask;
       this.scene.background = bg;
     }
+    if (this._vista && this._vista.headlight) this._aimHeadlight();
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
     // pass 2 — add the blur back over the finished frame, glass included.
@@ -653,20 +702,29 @@ export class CadViewer {
   // The read-back has to happen in the SAME task as the render: without
   // `preserveDrawingBuffer` the WebGL buffer is cleared once the browser
   // composites, and an await in between comes back blank.
+  //
+  // It draws with the DEFAULT look, not the one this user picked in 👁 Vista
+  // (VISTA_THUMB: dark, no floor, no axes, no headlight): a generation's card
+  // is write-once (§9c), so whoever opens a gen first in «Chiaro + Ombra» would
+  // otherwise fix the picture /views shows for everybody, forever. The user's
+  // vista is put back in the `finally` with the camera.
   snapshot({ maxSize = 480, quality = 0.85, frame = true } = {}) {
     if (!this.previewGroup.children.length && !this.currentMesh) return null;
     const cam = this.camera;
     const saved = {
       pos: cam.position.clone(), quat: cam.quaternion.clone(), zoom: cam.zoom,
       tgt: this.controls.target.clone(), grid: this.grid.visible,
-      axes: this.axes.visible,
+      axes: this.axes.visible, origin: this._origin.visible,
+      vista: this._vista ? { ...this._vista } : null,
       frustum: this.isOrtho
         ? { l: cam.left, r: cam.right, t: cam.top, b: cam.bottom } : null,
     };
     try {
       if (frame) this.frame();       // whole part in shot, at the user's angle
+      if (saved.vista) this._applyVista({ ...VISTA_THUMB });
       this.grid.visible = false;     // a 200px card wants the part, not the floor
       this.axes.visible = false;     // nor three stray lines crossing it
+      this._origin.visible = false;
       this._renderFrame(false);      // and not the nav gizmo either
       const src = this.canvas;
       const s = Math.min(1, maxSize / Math.max(src.width, src.height, 1));
@@ -686,8 +744,10 @@ export class CadViewer {
       }
       cam.updateProjectionMatrix();
       this.controls.target.copy(saved.tgt); this.controls.update();
+      if (saved.vista) this._applyVista(saved.vista);
       this.grid.visible = saved.grid;
       this.axes.visible = saved.axes;
+      this._origin.visible = saved.origin;
       this.invalidate();
     }
   }
@@ -713,6 +773,213 @@ export class CadViewer {
   }
 
   setGrid(on) { this.grid.visible = on; this.invalidate(); }
+
+  // ── 👁 Vista ────────────────────────────────────────────────────────────
+  // setVista(partial) merges into the current vista (the first call starts
+  // from VISTA_VIEW) and applies it; returns the whole state. From then on the
+  // old fixed grid is off for good and the floor follows the part: refloor()
+  // after anything that changes what is shown (renderPreviews does it itself).
+  // Floor, shadow plane and axes are never raycast targets.
+  getVista() { return this._vista ? { ...this._vista } : null; }
+  setVista(v = {}) {
+    const next = { ...(this._vista || VISTA_VIEW) };
+    for (const k of Object.keys(VISTA_VIEW)) if (v[k] !== undefined) next[k] = v[k];
+    if (!VISTA_BG.includes(next.bg)) next.bg = VISTA_VIEW.bg;
+    if (!VISTA_FLOOR.includes(next.floor)) next.floor = VISTA_VIEW.floor;
+    for (const k of ['under', 'axes', 'headlight']) next[k] = !!next[k];
+    this._applyVista(next);
+    return { ...next };
+  }
+  _applyVista(v) {
+    this._vista = v;
+    this.grid.visible = false;                       // the editor's grid: not in a Vista
+    this.axes.visible = this._origin.visible = v.axes;
+    this.scene.background = this._bgOf(v.bg);
+    if (!v.headlight) {                              // back where the constructor put it
+      this._key.position.set(40, 60, 80); this._key.target.position.set(0, 0, 0);
+      this._key.target.updateMatrixWorld();
+    }
+    this.refloor();
+  }
+  _bgOf(bg) {
+    if (bg === 'light') return new THREE.Color(0xeef1f5);
+    if (bg === 'studio') {
+      if (!this._studioTex) {                        // a soft vertical gradient, made once
+        const cv = document.createElement('canvas'); cv.width = 2; cv.height = 256;
+        const g = cv.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+        gr.addColorStop(0, '#4b5568'); gr.addColorStop(0.55, '#262c38'); gr.addColorStop(1, '#12161d');
+        g.fillStyle = gr; g.fillRect(0, 0, 2, 256);
+        this._studioTex = new THREE.CanvasTexture(cv);
+        this._studioTex.colorSpace = THREE.SRGBColorSpace;
+      }
+      return this._studioTex;
+    }
+    return this._background0.clone();
+  }
+  // The box the floor stands under: the page's (floorBoxOf — /view passes the
+  // visible pieces over the whole timeline, so the floor does not jitter while
+  // they move) or, by default, every visible preview.
+  _floorBox() {
+    if (this.floorBoxOf) { const b = this.floorBoxOf(); if (b) return b; }
+    const box = new THREE.Box3();
+    this.previewGroup.updateMatrixWorld(true);
+    this.previewGroup.traverseVisible(o => { if (o.geometry && o !== this.previewGroup) box.expandByObject(o, false); });
+    if (this.currentMesh) box.expandByObject(this.currentMesh);
+    return box;
+  }
+  refloor() {
+    const v = this._vista;
+    if (!v) return;
+    const box = v.floor === 'none' ? null : this._floorBox();
+    const empty = !box || box.isEmpty();
+    const plan = empty ? null : floorPlan({ min: box.min.toArray(), max: box.max.toArray() }, v.under);
+    this._setGridFloor(v.floor === 'grid' && plan ? plan : null, v.bg);
+    this._setShadowFloor(v.floor === 'shadow' && plan ? plan : null, box, v.bg);
+    this.invalidate();
+  }
+  _setGridFloor(plan, bg) {
+    if (!plan) { if (this._floorGrid) this._floorGrid.visible = false; return; }
+    const key = [plan.step, plan.half, plan.cx, plan.cy].join('|');
+    if (!this._floorGrid || this._floorGrid.userData.key !== key) {
+      if (this._floorGrid) { this.scene.remove(this._floorGrid); disposeObject(this._floorGrid); }
+      this._floorU = this._floorU || { uC: { value: new THREE.Vector2() }, uR: { value: 1 } };
+      const { step, half, cx, cy } = plan, n = Math.round(half / step);
+      const minor = [], major = [];
+      for (let i = -n; i <= n; i++) {
+        const a = i * step, dst = i % 5 === 0 ? major : minor;
+        dst.push(cx + a, cy - half, 0, cx + a, cy + half, 0, cx - half, cy + a, 0, cx + half, cy + a, 0);
+      }
+      const grp = new THREE.Group();
+      const U = this._floorU;
+      for (const [pts, which] of [[minor, 'minor'], [major, 'major']]) {
+        if (!pts.length) continue;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+        const m = new THREE.LineBasicMaterial({ transparent: true, depthWrite: false });
+        // faded with the distance from the part: a floor is a reference, not a carpet
+        m.onBeforeCompile = sh => {
+          sh.uniforms.uC = U.uC; sh.uniforms.uR = U.uR;
+          sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;')
+            .replace('#include <fog_vertex>', '#include <fog_vertex>\nvW = (modelMatrix * vec4(position, 1.)).xyz;');
+          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;\nuniform vec2 uC;\nuniform float uR;')
+            .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= 1. - smoothstep(uR * .4, uR, distance(vW.xy, uC));');
+        };
+        m.customProgramCacheKey = () => 'noodle-floor-grid';
+        const ln = new THREE.LineSegments(g, m);
+        ln.userData.which = which; ln.raycast = () => {}; ln.frustumCulled = false;
+        grp.add(ln);
+      }
+      grp.userData.key = key;
+      grp.raycast = () => {};
+      this._floorGrid = grp; this.scene.add(grp);
+    }
+    const light = bg === 'light';
+    for (const ln of this._floorGrid.children) {
+      const major = ln.userData.which === 'major';
+      ln.material.color.set(light ? (major ? 0x9aa5b4 : 0xc2cad5) : (major ? 0x3d4b63 : 0x252e3f));
+      ln.material.opacity = light ? (major ? .9 : .8) : (major ? .95 : .85);
+    }
+    this._floorU.uC.value.set(plan.cx, plan.cy);
+    this._floorU.uR.value = plan.half;
+    this._floorGrid.position.z = plan.z;
+    this._floorGrid.visible = true;
+  }
+  // Contact shadow: a light straight above that casts but does not light
+  // (intensity ~0) and a ShadowMaterial plane — only the shadow is drawn. The
+  // shadow map is switched on only while this floor is, so the other floors
+  // cost nothing.
+  _setShadowFloor(plan, box, bg) {
+    const on = !!plan;
+    this.renderer.shadowMap.enabled = on;
+    if (!on) {
+      if (this._shadow) { this._shadow.plane.visible = false; this._shadow.light.castShadow = false;
+        if (this._shadow.light.parent) this.scene.remove(this._shadow.light, this._shadow.light.target); }
+      return;
+    }
+    if (!this._shadow) {
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      const light = new THREE.DirectionalLight(0xffffff, 0.0001);
+      light.shadow.mapSize.set(2048, 2048); light.shadow.radius = 5; light.shadow.bias = -0.0005;
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: .45 }));
+      plane.receiveShadow = true; plane.raycast = () => {}; plane.renderOrder = -1;
+      this._shadow = { light, plane };
+      this.scene.add(plane);
+    }
+    const { light, plane } = this._shadow, d = plan.diag;
+    const ctr = box.getCenter(new THREE.Vector3());
+    light.castShadow = true;
+    if (!light.parent) this.scene.add(light, light.target);
+    light.position.set(ctr.x + d * .15, ctr.y - d * .1, box.max.z + d);
+    light.target.position.set(ctr.x, ctr.y, plan.z);
+    light.target.updateMatrixWorld();
+    const s = light.shadow.camera;
+    s.left = s.bottom = -d; s.right = s.top = d; s.near = .1; s.far = d * 3 + (box.max.z - plan.z);
+    s.updateProjectionMatrix();
+    plane.scale.set(d * 4, d * 4, 1);
+    plane.position.set(ctr.x, ctr.y, plan.z);
+    plane.material.opacity = bg === 'light' ? .18 : bg === 'studio' ? .4 : .5;
+    plane.visible = true;
+    this.previewGroup.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  }
+  _aimHeadlight() {
+    // from the camera, lifted a little: flat frontal light shows no edges
+    const cam = this.camera, t = this.controls.target, k = this._key;
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+    const d = cam.position.distanceTo(t) || 1;
+    k.position.copy(cam.position).addScaledVector(up, d * .35).addScaledVector(right, -d * .2);
+    k.target.position.copy(t); k.target.updateMatrixWorld();
+  }
+
+  // Camera presets — iso / front / back / left / right / top / bottom. Animated
+  // (~0.35s, the direction turns on the sphere) and framed on `box` (default:
+  // the visible previews); in ortho the frustum is fitted too.
+  viewFrom(name, { box = null, animate = true } = {}) {
+    const dir0 = VIEW_DIRS[name]; if (!dir0) return false;
+    this._hideInspectGrid();
+    const b = box && !box.isEmpty() ? box.clone() : this._modelBox();
+    if (!b) return false;
+    const ctr = b.getCenter(new THREE.Vector3()), size = b.getSize(new THREE.Vector3());
+    const md = Math.max(size.x, size.y, size.z) || 10;
+    const dir = new THREE.Vector3(...dir0).normalize();
+    const cam = this.camera, tgt = this.controls.target;
+    const from = { dir: cam.position.clone().sub(tgt), tgt: tgt.clone() };
+    const dist0 = from.dir.length() || md * 2;
+    from.dir.normalize();
+    const to = { dir, tgt: ctr, dist: md * 2.0 };
+    if (this.isOrtho) {                         // fit the frustum, then ease the zoom into it
+      const c = this.canvas.parentElement, aspect = c.clientWidth / c.clientHeight;
+      const visH = ((cam.top - cam.bottom) / 2) / cam.zoom, h = md * 0.75;
+      cam.top = h; cam.bottom = -h; cam.left = -h * aspect; cam.right = h * aspect;
+      cam.zoom = animate ? h / (visH || h) : 1; cam.updateProjectionMatrix();
+      from.zoom = cam.zoom;
+    }
+    this._camAnim = { from: { ...from, dist: dist0 }, to, t0: performance.now(), dur: animate ? 350 : 0 };
+    this._fitDepth();
+    if (!animate) this._stepCamAnim();
+    this.invalidate();
+    return true;
+  }
+  _stepCamAnim() {
+    const A = this._camAnim, cam = this.camera;
+    let u = A.dur ? Math.min(1, (performance.now() - A.t0) / A.dur) : 1;
+    const e = u < .5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;   // ease in-out
+    const q = new THREE.Quaternion().setFromUnitVectors(A.from.dir, A.to.dir);
+    // antipodal (front → back): setFromUnitVectors picks any axis; turn about Z
+    if (A.from.dir.dot(A.to.dir) < -0.999) q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI);
+    const qe = new THREE.Quaternion().slerp(q, e);
+    const dir = A.from.dir.clone().applyQuaternion(qe).normalize();
+    const tgt = A.from.tgt.clone().lerp(A.to.tgt, e);
+    const dist = A.from.dist + (A.to.dist - A.from.dist) * e;
+    this.controls.target.copy(tgt);
+    cam.position.copy(tgt).addScaledVector(dir, dist);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(tgt);
+    if (A.from.zoom != null) { cam.zoom = A.from.zoom + (1 - A.from.zoom) * e; cam.updateProjectionMatrix(); }
+    this.viewHelper.center.copy(tgt);
+    if (u >= 1) { this._camAnim = null; this._fitDepth(); }
+    return true;
+  }
 
   // ── projection: perspective ⇄ orthographic ─────────────────────────────
   // Ortho is the CAD measuring projection (parallel — no perspective foreshorten).
@@ -957,7 +1224,7 @@ export class CadViewer {
     const order = Object.keys(previews).filter(k => drawable(previews[k]))
       .sort((a, b) => nodeNum(a) - nodeNum(b));   // stable order for colour slots
     if (!order.length) {
-      this._clearPreviewGroup(); this._dropMesh(); this.invalidate();
+      this._clearPreviewGroup(); this._dropMesh(); this.refloor(); this.invalidate();
       if (onEmpty) onEmpty();
       return { order: [], colors: {}, meshes: {}, size: null };
     }
@@ -1003,6 +1270,7 @@ export class CadViewer {
     const size = new THREE.Vector3(); box.getSize(size);
     if (!box.isEmpty()) this._fitDepth();
     if (!this._framed) { this.frame(); this._framed = true; }
+    this.refloor();                       // 👁 Vista: the floor follows (no-op without one)
     return { order, colors, meshes, size };
   }
 
