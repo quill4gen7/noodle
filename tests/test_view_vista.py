@@ -60,7 +60,7 @@ def test_the_api_lives_in_viewer_js():
     for sig in ("getVista()", "setVista(v = {})", "refloor()",
                 "viewFrom(name, { box = null, animate = true } = {})"):
         assert "\n  " + sig in VIEWER, sig
-    assert "export const VISTA_VIEW = Object.freeze({ bg: 'dark', floor: 'grid', under: true, axes: false, headlight: false })" in VIEWER
+    assert "export const VISTA_VIEW = Object.freeze({ bg: 'dark', floor: 'grid', under: true, axes: false, headlight: false, style: 'real', edges: false })" in VIEWER
     for v in ("iso", "front", "back", "left", "right", "top", "bottom"):
         assert re.search(r"\b%s: \[" % v, VIEWER), v
 
@@ -115,7 +115,7 @@ def test_persp_ortho_left_the_pieces_bar_and_the_phone_menu():
 def test_the_keys_do_not_collide_and_stay_out_of_drawing_and_typing():
     main = VIEW.split("addEventListener('keydown', e => {")[1].split("\n});")[0]
     used = set(re.findall(r"k === '(.)'", main))
-    assert not used & {"p", "v", "0", "1", "3", "7"}, used & {"p", "v", "0", "1", "3", "7"}
+    assert not used & {"p", "v", "s", "0", "1", "3", "7"}, used & {"p", "v", "s", "0", "1", "3", "7"}
     keys = VISTA.split("addEventListener('keydown'")[1].split("\n  });")[0]
     assert "api.isDrawing()" in keys
     assert "'INPUT', 'SELECT', 'TEXTAREA'" in keys and "isContentEditable" in keys
@@ -125,5 +125,73 @@ def test_the_keys_do_not_collide_and_stay_out_of_drawing_and_typing():
 def test_the_panel_has_rows_a_later_phase_can_extend():
     assert "export function addRow(row, before = null)" in VISTA
     ids = re.findall(r"\{ id: '(\w+)', title:", VISTA)
-    assert ids == ["bg", "floor", "camera"]
+    assert ids == ["style", "bg", "floor", "camera"]                # «Stile» first (F2)
     assert "↺ Predefinita" in VISTA and "set({ ...VISTA_VIEW })" in VISTA
+
+
+# --- F2: «Stile» -------------------------------------------------------------
+def test_the_thumbnails_draw_with_the_default_style_too():
+    assert "style: 'real', edges: false" in VIEWER.split("export const VISTA_THUMB")[1].split("\n")[0]
+    # snapshot() goes through _applyVista, and _applyVista restyles
+    av = _method(VIEWER, "_applyVista")
+    assert "this._restyle();" in av
+    snap = VIEWER.split("snapshot({")[1].split("\n  }")[0]
+    assert "this._applyVista({ ...VISTA_THUMB })" in snap and "this._applyVista(saved.vista)" in snap
+    # a phone sheet's inset is not the picture's
+    assert "cam.clearViewOffset()" in snap
+
+
+def test_a_style_restyles_in_place_and_never_rebuilds_a_mesh():
+    rs = _method(VIEWER, "_restyle")
+    assert "styleMaterial(m, style, edges)" in rs
+    assert "objFromPreview" not in rs and "meshFromData" not in rs and "new THREE.Mesh" not in rs
+    # it survives a re-run: renderPreviews restyles what it (re)built
+    assert "if (this._vista) this._restyle();" in _method(VIEWER, "renderPreviews")
+    # the editor (no Vista) is untouched
+    assert "const v = this._vista; if (!v) return;" in rs
+
+
+def test_the_look_of_a_piece_wins_over_the_style():
+    look = (WEB / "view-look.js").read_text()
+    assert "m.userData.lookMat = true" in look                  # every look material is marked
+    assert "if (!m || !m.isMaterial || (m.userData && m.userData.lookMat)) return;" in VIEWER
+    assert "s.edges.userData.lookEdges = true" in look
+    assert "V.viewer.restyle()" in look                          # what unpaint puts back catches up
+    # the piece's colour, not clay's grey: picker default, proxy, list swatch
+    assert look.count("baseColorOf(") >= 5
+    assert "color: baseColorOf(m)" in VIEW and "color: baseColorOf(mats[i])" in VIEW
+
+
+def test_edges_are_lazy_cached_never_targets_and_say_why_they_are_missing():
+    ef = _method(VIEWER, "_edgesFor")
+    assert "E.raycast = () => {};" in ef
+    assert "const EDGE_CACHE = new WeakMap();" in VIEWER
+    assert "requestIdleCallback" in _method(VIEWER, "_edgesKick")
+    assert "export const EDGE_MAX_TRIS = 150000;" in VIEWER
+    st = _method(VIEWER, "edgeStatus")
+    assert "skipped.push({ nodeId, body, reason: ent.reason, tris: ent.tris })" in st
+    assert "SKIP_WHY = { heavy: 'troppi triangoli', noisy: 'scansione' }" in VISTA
+    # the edges are drawn LINES under the piece: ✂ cuts them (section.js hooks
+    # every drawn child) and they are not in previewGroup's direct children
+    assert "o.add(E);" in ef
+
+
+def test_the_style_row_the_button_and_the_key():
+    assert "{ id: 'style', title: 'Stile', keys: '<kbd>S</kbd>'" in VISTA
+    assert "viewer.styleThumbs({ size: 96" in VISTA
+    assert '`👁 <span class="vv-w">Vista · </span>${STYLE_LABEL[state.style]}`' in VISTA
+    assert "#vv-open .vv-w{display:none;}" in VISTA.split("@media (max-width:760px){")[1]   # «👁 Pulito» on a phone
+    keys = VISTA.split("addEventListener('keydown'")[1].split("\n  });")[0]
+    assert "else if (k === 's') cycleStyle(e.shiftKey ? -1 : 1);" in keys
+    # ✎ Disegna's keys win while drawing (its capture handler; and this one bails)
+    assert "if (api.isDrawing() || e.metaKey) return;" in keys
+
+
+def test_the_phone_sheet_is_compact_and_moves_the_picture_up():
+    phone = VISTA.split("@media (max-width:760px){")[1]
+    assert "max-height:45vh" in phone
+    assert "#vp.vv-sheet #vv-quick,#vp.vv-sheet #d-open{display:none;}" in phone
+    assert ".vv-cams{display:flex;overflow-x:auto" in phone
+    assert ".vv-styles{display:flex;overflow-x:auto" in phone
+    assert "viewer.setViewInset(" in VISTA
+    assert "cam.setViewOffset(w, h, 0, this._inset / 2, w, h)" in _method(VIEWER, "_applyInset")
