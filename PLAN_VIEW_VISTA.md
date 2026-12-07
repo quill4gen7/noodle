@@ -116,7 +116,7 @@ Due cose emerse dalle prove:
   `restylePreview`; spigoli in idle con cache e soglia; precedenza dell'Aspetto per pezzo.
 - miniature vere degli stili: render offscreen 96 px del pezzo aperto alla prima apertura.
 
-**F3 — Editor e agente**
+**F3 — Editor e agente** — ✅ **fatta** (ramo `feat/vv-f3`, 2026-12-07; quill ha deciso: l'editor resta com'è finché l'utente non tocca i controlli). Editor: ▦ = menu Piano (clic = il prossimo di Griglia a Z=0 · Sotto il pezzo · Ombra · Niente, tasto destro = elenco), blocco 👁 Vista in ⚙ Settings (Stile+Spigoli passati a `setVista` per F2, Sfondo, Piano, Assi, Luce dalla camera, camere, ↺), ⌘K «Piano: …» / «Camera: …»; `localStorage noodle:editor:vista`; predefinito = `viewer.clearVista()` (nuovo, in `viewer.js`) = il percorso vecchio. Agente: `vista=` su `/screenshot`, `cad_screenshot`, `snapshot` / `cad_snapshot` (→ `#vista=` nel link), grammatica in `cad_nodes/vista.py` (token sconosciuto = 400); ogni scatto reimposta la vista (pagina calda). Test `tests/test_vista_editor_agent.py`.
 - `nodes.html`: ▦ diventa il menu Piano; la Vista nel pannello ⚙ Settings.
 - `/api/graph/{name}/screenshot` e `cad_screenshot`: parametro `vista=clean,light,none` →
   l'agente fa scatti puliti senza griglia. `cad_snapshot` può proporre la vista del link.
