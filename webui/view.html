@@ -549,7 +549,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
-import { CadViewer, PALETTE, poseAnim } from '/static/viewer.js';
+import { CadViewer, PALETTE, poseAnim, baseColorOf } from '/static/viewer.js';
 import * as MS from '/static/measure.js';
 import * as FFD from '/static/ffd.js';
 import * as P3 from '/static/pen3d.js';
@@ -963,7 +963,7 @@ function leavesOf(id, obj, entry, piece) {
       const who = piece && piece.bodies && piece.bodies[i];
       const m = Array.isArray(ch.material) ? ch.material[0] : ch.material;
       return { key: `${id}.${i}`, label: who ? `${who} (corpo ${i + 1})` : `corpo ${i + 1}`,
-               color: m && m.color, obj: ch, apply: v => { ch.visible = v; } };
+               color: baseColorOf(m), obj: ch, apply: v => { ch.visible = v; } };
     });
   }
   const parts = entry && entry.parts;
@@ -981,7 +981,7 @@ function leavesOf(id, obj, entry, piece) {
       obj.material = mats;
     }
     return parts.map((_, i) => ({ key: `${id}.${i}`, label: `pezzo ${i + 1}`,
-      color: mats[i] && mats[i].color, obj, part: i, apply: v => { mats[i].visible = v; } }));
+      color: baseColorOf(mats[i]), obj, part: i, apply: v => { mats[i].visible = v; } }));
   }
   return [{ key: id, label: '', obj, apply: () => {} }];     // node visibility covers it
 }
@@ -1123,7 +1123,8 @@ addEventListener('keydown', e => {
 // and a note's saved camera still toggle it from here.
 function toggleOrtho() { viewer.toggleProjection(); VISTA.projectionChanged(); }
 const VISTA = initVista({ viewer, $, vp: $('vp'), isDrawing: () => drawing, frameBox: motionBox,
-  hashParam, changed: writeHash });
+  hashParam, changed: writeHash,
+  pieceName: (id, body) => { const k = body != null ? `${id}.${body}` : id; return leafIndex.has(k) ? labelOf(k) : (leafIndex.has(id) ? labelOf(id) : id); } });
 $('b-all').onclick = showAll;
 $('b-inv').onclick = invert;
 $('b-frame').onclick = frameVisible;

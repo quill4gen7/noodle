@@ -44,10 +44,13 @@ function niceStep(x) {
 //   headlight the key light follows the camera (no dark side)
 // VISTA_VIEW is /view's default; VISTA_THUMB what every snapshot() draws with.
 // The editor never calls setVista (yet — F3) and keeps its fixed grid at Z=0.
-export const VISTA_VIEW = Object.freeze({ bg: 'dark', floor: 'grid', under: true, axes: false, headlight: false });
-export const VISTA_THUMB = Object.freeze({ bg: 'dark', floor: 'none', under: true, axes: false, headlight: false });
+//   style     real | clean | clay | xray | wire          (F2, below: «Stile»)
+//   edges     the sharp edges on Realistico too (the other styles decide alone)
+export const VISTA_VIEW = Object.freeze({ bg: 'dark', floor: 'grid', under: true, axes: false, headlight: false, style: 'real', edges: false });
+export const VISTA_THUMB = Object.freeze({ bg: 'dark', floor: 'none', under: true, axes: false, headlight: false, style: 'real', edges: false });
 export const VISTA_BG = ['dark', 'light', 'studio'];
 export const VISTA_FLOOR = ['grid', 'shadow', 'none'];
+export const VISTA_STYLE = ['real', 'clean', 'clay', 'xray', 'wire'];
 // camera presets: the direction FROM the target TO the camera (Z-up). Iso is
 // front-RIGHT-top like cad_nodes/screenshot.py (a front-left iso mirrors text).
 // Top/bottom lean a hair towards -Y so «up» on screen stays +Y and OrbitControls
@@ -174,6 +177,158 @@ export function syncGhostEdges(mesh, color) {
   if (mats.length && mats.every(m => m && m.userData && m.userData.ghost))
     mesh.add(ghostEdges(mesh.geometry, color));
 }
+
+// ── sharp edges, pure (no three): typed arrays in, segments out ─────────────
+// The «Pulito / Argilla / Raggi X» lines. three's EdgesGeometry does the same
+// in one blocking call (~1 s on a 200k-triangle scan, PLAN_VIEW_VISTA §3); this
+// is a GENERATOR so the viewer can run it in idle slices, and it welds each
+// vertex once (EdgesGeometry hashes three strings per triangle). Same rules:
+// positions welded at 1e-4, an edge is kept when its two faces turn by more
+// than `deg`, or when it has only one face (an open border); degenerate
+// triangles are skipped. Yields every `slice` triangles; returns
+// { pos: Float32Array (2 points per segment), tri: Uint32Array (the triangle
+// each segment came from — so the caller can split them by geometry group),
+// tris, segs, chain, ends } — chain / ends = the share of the edges' vertices
+// met by exactly two / one of them (edgeVerdict reads them).
+export function* sharpEdgesJob(P, I, { deg = 30, slice = 20000 } = {}) {
+  const nt = I ? I.length / 3 : P.length / 9;
+  const vid = I ? (k => I[k]) : (k => k);
+  const nv = P.length / 3;
+  const weld = new Int32Array(nv), first = [];
+  const seen = new Map();
+  for (let v = 0; v < nv; v++) {
+    const key = Math.round(P[3 * v] * 1e4) + ',' + Math.round(P[3 * v + 1] * 1e4) + ',' + Math.round(P[3 * v + 2] * 1e4);
+    let w = seen.get(key);
+    if (w === undefined) { w = first.length; first.push(v); seen.set(key, w); }
+    weld[v] = w;
+    if (v % (slice * 3) === slice * 3 - 1) yield;
+  }
+  seen.clear();
+  const nw = first.length, cosT = Math.cos(deg * Math.PI / 180);
+  const fn = new Float32Array(3 * nt);
+  const deg8 = new Uint8Array(nw);              // edges met at each welded vertex (for edgeVerdict)
+  const open = new Map();                       // edge key → triangle + 1 (and which side)
+  const out = [], otri = [];
+  const emit = (a, b, t) => {
+    const va = first[a], vb = first[b];
+    out.push(P[3 * va], P[3 * va + 1], P[3 * va + 2], P[3 * vb], P[3 * vb + 1], P[3 * vb + 2]);
+    otri.push(t);
+    if (deg8[a] < 255) deg8[a]++;
+    if (deg8[b] < 255) deg8[b]++;
+  };
+  for (let t = 0; t < nt; t++) {
+    const ia = vid(3 * t), ib = vid(3 * t + 1), ic = vid(3 * t + 2);
+    const a = weld[ia], b = weld[ib], c = weld[ic];
+    if (t % slice === slice - 1) yield;
+    if (a === b || b === c || c === a) continue;
+    const ux = P[3 * ib] - P[3 * ia], uy = P[3 * ib + 1] - P[3 * ia + 1], uz = P[3 * ib + 2] - P[3 * ia + 2];
+    const vx = P[3 * ic] - P[3 * ia], vy = P[3 * ic + 1] - P[3 * ia + 1], vz = P[3 * ic + 2] - P[3 * ia + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    fn[3 * t] = nx / l; fn[3 * t + 1] = ny / l; fn[3 * t + 2] = nz / l;
+    for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+      const key = p < q ? p * nw + q : q * nw + p;
+      const o = open.get(key);
+      if (o === undefined) { open.set(key, t + 1); continue; }
+      open.delete(key);
+      const s = o - 1;
+      if (fn[3 * s] * fn[3 * t] + fn[3 * s + 1] * fn[3 * t + 1] + fn[3 * s + 2] * fn[3 * t + 2] <= cosT) emit(p, q, t);
+    }
+  }
+  for (const [key, o] of open) {                 // one face only: an open border
+    const p = Math.floor(key / nw), q = key - p * nw;
+    emit(p, q, o - 1);
+  }
+  let nn = 0, n1 = 0, n2 = 0;
+  for (let w = 0; w < nw; w++) if (deg8[w]) { nn++; if (deg8[w] === 1) n1++; else if (deg8[w] === 2) n2++; }
+  return { pos: new Float32Array(out), tri: new Uint32Array(otri), tris: nt, segs: otri.length,
+           chain: nn ? n2 / nn : 1, ends: nn ? n1 / nn : 0 };
+}
+// Which pieces get NO edges, and why (pure, tests/ui/view-vista.test.cjs).
+// 'heavy' is decided before any work: past EDGE_MAX_TRIS the job is not run.
+// 'noisy' after it, on what it found. On a CAD part the sharp edges make a
+// NETWORK: rims and folds are chains (vertices met by two edges), corners meet
+// three, and an edge almost never just stops. On a scan they are scratches:
+// few chains and many loose ends — or, when the noise is coarse, a web over
+// the whole surface. Measured with sharpEdgesJob on every local gen and on fake
+// scans (120k triangles, radial noise 0.1-3%):
+//   CAD   chain ≥ 0.56 (gears, lattice, jar, cables, a Lego brick's lettering,
+//         smooth math surfaces), or ends ≤ 0.18
+//   scans chain 0.44-0.51 with ends 0.33-0.37; coarse noise: chain 0.25,
+//         segs/tris 0.78 (the web)
+// A field of boxes (perlin-noise: 484 bars) is chain 0, ends 0, segs/tris 1.0:
+// all corners — a network, not noise, which is why the web test wants SOME
+// chain. The margin to CAD is thin (0.51 vs 0.56): a real scan under the
+// triangle cap may land either side. A small piece is never called noisy.
+export const EDGE_MAX_TRIS = 150000;
+export const EDGE_NOISY = { tris: 5000, segs: 300, chain: 0.55, ends: 0.2, ratio: 0.7 };
+export function edgeVerdict(tris, r) {
+  if (tris > EDGE_MAX_TRIS) return 'heavy';
+  if (!r || tris < EDGE_NOISY.tris || r.segs < EDGE_NOISY.segs) return null;
+  if (r.chain >= EDGE_NOISY.chain) return null;
+  if (r.ends > EDGE_NOISY.ends) return 'noisy';                          // scratches
+  if (r.chain > 0.1 && r.segs / tris > EDGE_NOISY.ratio) return 'noisy'; // a web
+  return null;
+}
+// end of the sharp edges
+
+// ── 👁 Vista «Stile»: one material, restyled IN PLACE ─────────────────────
+// A style never builds a mesh and never swaps a material: it rewrites a few
+// properties of the material the piece already wears and keeps what they were
+// in userData.styleBase (plain arrays/numbers — Material.clone() copies
+// userData through JSON, and /view clones a fan-out's material per piece).
+// That is what makes the precedence come out right with no bookkeeping:
+//   - 🎨 Aspetto (view-look.js) SWAPS a piece's material for its own, marked
+//     userData.lookMat — a style never touches those, so a look wins;
+//   - the finish frozen in the graph (glass, emissive, metal, ghost, the
+//     wireframe flag) is the BASE material, so Realistico shows it and the other
+//     styles override it — a «Pulito» drawing has no glass and no glow;
+//   - hide/solo (material.visible), ✂ (clippingPlanes set at draw time) and the
+//     timeline (object transforms) do not care which properties changed.
+const STYLE_PROPS = ['roughness', 'metalness', 'transparent', 'opacity', 'depthWrite', 'wireframe',
+  'envMapIntensity', 'emissiveIntensity', 'transmission', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits'];
+const CLAY = new THREE.Color(0xcfc7b9);
+const EDGE_INK = { real: 0x101318, clean: 0x101318, clay: 0x3a332b };
+export function styleMaterial(m, style, edges) {
+  if (!m || !m.isMaterial || (m.userData && m.userData.lookMat)) return;
+  const ud = m.userData;
+  if (!ud.styleBase) {
+    if (style === 'real' && !edges) return;          // never touched: nothing to put back
+    const b = { color: m.color ? m.color.toArray() : null, ghost: !!ud.ghost };
+    for (const k of STYLE_PROPS) if (m[k] !== undefined) b[k] = m[k];
+    ud.styleBase = b;
+  }
+  const b = ud.styleBase, prog = [m.transparent, m.wireframe, m.transmission > 0].join();
+  for (const k of STYLE_PROPS) if (b[k] !== undefined) m[k] = b[k];
+  if (b.color && m.color) m.color.fromArray(b.color);
+  ud.ghost = b.ghost;
+  // faces pushed back so the edges on them win the depth test: 1/1 lost every
+  // edge of the 550 mm Lack table (near is 0.1 mm, depth is coarse out there)
+  if (edges) { m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 4; }
+  if (style !== 'real') {                            // every other style: no glass, no glow
+    if (m.transmission !== undefined) m.transmission = 0;
+    if (m.emissiveIntensity !== undefined) m.emissiveIntensity = 0;
+    m.wireframe = false; m.transparent = false; m.opacity = 1; m.depthWrite = true; ud.ghost = false;
+    if (m.metalness !== undefined) m.metalness = 0;
+  }
+  if (style === 'clean' || style === 'clay') {       // flat, matte, no IBL shine
+    if (m.roughness !== undefined) m.roughness = style === 'clay' ? 0.95 : 0.85;
+    if (m.envMapIntensity !== undefined) m.envMapIntensity = style === 'clay' ? 0.5 : 0.45;
+    if (style === 'clay' && m.color) m.color.copy(CLAY);
+  } else if (style === 'xray') {                     // makeMaterial('ghost'), in place
+    if (m.roughness !== undefined) m.roughness = 0.4;
+    m.transparent = true; m.opacity = GHOST_OPACITY; m.depthWrite = false; ud.ghost = true;
+  } else if (style === 'wire') {
+    m.wireframe = true;
+  }
+  if ([m.transparent, m.wireframe, m.transmission > 0].join() !== prog) m.needsUpdate = true;
+}
+// the colour a piece really has, under whatever style it is drawn in
+export function baseColorOf(m) {
+  const b = m && m.userData && m.userData.styleBase;
+  return b && b.color ? new THREE.Color().fromArray(b.color) : (m && m.color ? m.color.clone() : null);
+}
+const EDGE_CACHE = new WeakMap();                    // source BufferGeometry → entry
 
 export function rainbowHue(i) {
   const c = new THREE.Color();
@@ -685,6 +840,7 @@ export class CadViewer {
       this.scene.background = bg;
     }
     if (this._vista && this._vista.headlight) this._aimHeadlight();
+    if (this._edgeObjs && this._edgeObjs.size) this._syncEdges();   // «Stile»: edges follow their piece
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
     // pass 2 — add the blur back over the finished frame, glass included.
@@ -720,6 +876,7 @@ export class CadViewer {
         ? { l: cam.left, r: cam.right, t: cam.top, b: cam.bottom } : null,
     };
     try {
+      if (this._inset) cam.clearViewOffset();   // a phone sheet's inset is not the picture's
       if (frame) this.frame();       // whole part in shot, at the user's angle
       if (saved.vista) this._applyVista({ ...VISTA_THUMB });
       this.grid.visible = false;     // a 200px card wants the part, not the floor
@@ -743,6 +900,7 @@ export class CadViewer {
         cam.top = saved.frustum.t; cam.bottom = saved.frustum.b;
       }
       cam.updateProjectionMatrix();
+      if (this._inset) this._applyInset();
       this.controls.target.copy(saved.tgt); this.controls.update();
       if (saved.vista) this._applyVista(saved.vista);
       this.grid.visible = saved.grid;
@@ -770,6 +928,7 @@ export class CadViewer {
       this._glowQuadMat.map = this._glowComposer.renderTarget2.texture;
     }
     if (this._bloom) this._bloom.resolution.set(c.clientWidth / 2, c.clientHeight / 2);
+    if (this._inset) this._applyInset();
   }
 
   setGrid(on) { this.grid.visible = on; this.invalidate(); }
@@ -786,7 +945,8 @@ export class CadViewer {
     for (const k of Object.keys(VISTA_VIEW)) if (v[k] !== undefined) next[k] = v[k];
     if (!VISTA_BG.includes(next.bg)) next.bg = VISTA_VIEW.bg;
     if (!VISTA_FLOOR.includes(next.floor)) next.floor = VISTA_VIEW.floor;
-    for (const k of ['under', 'axes', 'headlight']) next[k] = !!next[k];
+    if (!VISTA_STYLE.includes(next.style)) next.style = VISTA_VIEW.style;
+    for (const k of ['under', 'axes', 'headlight', 'edges']) next[k] = !!next[k];
     this._applyVista(next);
     return { ...next };
   }
@@ -800,6 +960,7 @@ export class CadViewer {
       this._key.target.updateMatrixWorld();
     }
     this.refloor();
+    this._restyle();                                 // «Stile» (F2)
   }
   _bgOf(bg) {
     if (bg === 'light') return new THREE.Color(0xeef1f5);
@@ -931,6 +1092,280 @@ export class CadViewer {
     k.target.position.copy(t); k.target.updateMatrixWorld();
   }
 
+  // ── 👁 Vista «Stile» (PLAN_VIEW_VISTA F2) ─────────────────────────────────
+  // real = what makeMaterial gives (the default); clean = flat opaque colours +
+  // dark sharp edges; clay = one warm grey + edges; xray = every piece a ghost
+  // with its edges; wire = wireframe. Applied by _applyVista / renderPreviews /
+  // restyle() (after 🎨 Aspetto put a material back). Edges are computed in idle
+  // slices, once per geometry (EDGE_CACHE), skipped on heavy or noisy meshes
+  // (edgeStatus() says which), never a raycast target, cut by ✂ like their piece
+  // (view-section hooks every drawn child) and never part of its stencil caps.
+  restyle() { this._restyle(); }
+  _styleTargets() {
+    const out = [];
+    this.previewGroup.traverse(o => {
+      if (o.isMesh && !o.isInstancedMesh && !o.userData.lookProxy && o.geometry && o.geometry.attributes.position) out.push(o);
+    });
+    return out;
+  }
+  _restyle() {
+    const v = this._vista; if (!v) return;
+    const style = v.style || 'real';
+    const edges = style === 'clean' || style === 'clay' || style === 'xray' || (style === 'real' && !!v.edges);
+    for (const o of this._styleTargets()) {
+      for (const m of [].concat(o.material)) styleMaterial(m, style, edges);
+      // a ghost FROZEN in the graph brings its own light edges: right on
+      // Realistico, doubled or wrong on top of a style's
+      for (const ch of o.children) if (ch.userData.ghostEdges && !ch.userData.lookEdges) ch.visible = style === 'real';
+      this._edgesFor(o, edges ? style : null);
+    }
+    for (const ch of this.previewGroup.children) markGlow(ch);
+    this.syncGlow();                                 // bloom only where something still emits
+    if (edges) this._edgesKick();
+  }
+  _edgeEntry(geo) {
+    let ent = EDGE_CACHE.get(geo);
+    if (ent) return ent;
+    const tris = (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
+    ent = { tris, state: 'pending', reason: null, segs: 0, ms: 0 };
+    if (edgeVerdict(tris, null) === 'heavy') { ent.state = 'skip'; ent.reason = 'heavy'; }
+    else {
+      ent.job = sharpEdgesJob(geo.attributes.position.array, geo.index ? geo.index.array : null);
+      (this._edgeQueue = this._edgeQueue || []).push(ent);
+    }
+    EDGE_CACHE.set(geo, ent);
+    return ent;
+  }
+  _edgesFor(o, style) {
+    let E = o.children.find(c => c.userData.styleEdges);
+    if (!style) { if (E) E.visible = false; return; }
+    const ent = this._edgeEntry(o.geometry);
+    if (ent.state !== 'done') { if (E) E.visible = false; return; }
+    if (!E) {
+      E = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial());
+      E.userData.styleEdges = true;
+      E.raycast = () => {};                          // never a target: pen, tags, metre, selection
+      o.add(E);
+      (this._edgeObjs = this._edgeObjs || new Set()).add(E);
+    }
+    E.userData.ent = ent;
+    E.userData.style = style;
+    E.visible = true;
+    this._syncEdge(E);
+  }
+  // The edge geometry for the mesh's CURRENT groups (a fan-out is one buffer,
+  // a group per piece; /view adds the groups after the first draw), shared by
+  // every mesh drawing the same geometry.
+  _edgeGeo(ent, geo) {
+    const gs = geo.groups || [], sig = gs.map(g => [g.start, g.count, g.materialIndex].join(':')).join('|');
+    if (ent.built && ent.built.sig === sig) return ent.built.geo;
+    if (ent.built) ent.built.geo.dispose();
+    const g = new THREE.BufferGeometry();
+    if (!gs.length) g.setAttribute('position', new THREE.BufferAttribute(ent.pos, 3));
+    else {                                           // bucket the segments by the group of their triangle
+      const n = ent.tri.length, which = new Int32Array(n).fill(-1), counts = new Array(gs.length).fill(0);
+      for (let i = 0; i < n; i++) {
+        const k = 3 * ent.tri[i];
+        for (let j = 0; j < gs.length; j++) if (k >= gs[j].start && k < gs[j].start + gs[j].count) { which[i] = j; counts[j]++; break; }
+      }
+      const out = new Float32Array(6 * n), at = []; let o = 0;
+      gs.forEach((gr, j) => { at[j] = o; g.addGroup(2 * o, 2 * counts[j], gr.materialIndex); o += counts[j]; });
+      const fill = at.slice();
+      for (let i = 0; i < n; i++) {
+        const j = which[i]; if (j < 0) continue;
+        out.set(ent.pos.subarray(6 * i, 6 * i + 6), 6 * fill[j]++);
+      }
+      g.setAttribute('position', new THREE.BufferAttribute(out.subarray(0, 6 * o), 3));
+    }
+    ent.built = { sig, geo: g };
+    return g;
+  }
+  // per frame (cheap): an edge set follows its piece's materials — a hidden
+  // piece of a fan-out hides its edges, a piece wearing a 🎨 look has none
+  _syncEdge(E) {
+    const M = E.parent; if (!M) return false;
+    const ent = E.userData.ent, geo = this._edgeGeo(ent, M.geometry);
+    if (E.geometry !== geo) E.geometry = geo;
+    const mats = [].concat(M.material), multi = Array.isArray(M.material) && geo.groups.length;
+    let em = [].concat(E.material);
+    if (em.length !== (multi ? mats.length : 1)) {
+      for (const m of em) m.dispose();
+      em = (multi ? mats : [mats[0]]).map(() => new THREE.LineBasicMaterial());
+      E.material = multi ? em : em[0];
+    }
+    const style = E.userData.style, light = !!(this._vista && this._vista.bg === 'light');
+    em.forEach((e, i) => {
+      const m = mats[i];
+      e.visible = !!(m && m.visible !== false && !(m.userData && m.userData.lookMat));
+      if (style === 'xray') {                        // ghostEdges' colour: the piece's own, lifted —
+        const c = baseColorOf(m) || new THREE.Color(0xc5cdd8);   // darkened on a light background
+        e.color.copy(c).lerp(new THREE.Color(light ? 0x000000 : 0xffffff), light ? .35 : .25);
+      } else e.color.setHex(EDGE_INK[style] || EDGE_INK.real);
+    });
+    return true;
+  }
+  _syncEdges() {
+    for (const E of this._edgeObjs) {
+      if (!E.parent || !E.parent.parent) { this._edgeObjs.delete(E); continue; }
+      if (E.visible) this._syncEdge(E);
+    }
+  }
+  _edgesKick() {
+    if (this._edgeTimer || !(this._edgeQueue && this._edgeQueue.length) || this._disposed) return;
+    const run = dl => { this._edgeTimer = 0; this._edgesWork(dl); };
+    this._edgeTimer = typeof requestIdleCallback === 'function'
+      ? requestIdleCallback(run, { timeout: 150 }) : setTimeout(() => run(null), 16);
+  }
+  _edgesWork(dl) {
+    const Q = this._edgeQueue, t0 = performance.now();
+    const budget = dl && !dl.didTimeout ? Math.min(Math.max(dl.timeRemaining(), 4), 12) : 8;
+    let finished = false;
+    while (Q.length && performance.now() - t0 < budget) {
+      const ent = Q[0];
+      if (ent.t0 == null) ent.t0 = performance.now();
+      const a = performance.now(), r = ent.job.next();
+      ent.ms += performance.now() - a;
+      if (!r.done) continue;
+      Q.shift(); ent.job = null; finished = true;
+      const res = r.value;
+      ent.segs = res.segs; ent.chain = res.chain; ent.ends = res.ends; ent.wall = performance.now() - ent.t0;
+      ent.reason = edgeVerdict(ent.tris, res);
+      if (ent.reason) ent.state = 'skip';
+      else { ent.state = 'done'; ent.pos = res.pos; ent.tri = res.tri; }
+      (this.edgeLog = this.edgeLog || []).push({ tris: ent.tris, segs: ent.segs, chain: +ent.chain.toFixed(3),
+        ms: +ent.ms.toFixed(1), wall: +ent.wall.toFixed(1), ends: +ent.ends.toFixed(3), state: ent.state, reason: ent.reason });
+    }
+    if (finished) {
+      const v = this._vista, style = v && v.style;
+      const on = style === 'clean' || style === 'clay' || style === 'xray' || (style === 'real' && v.edges);
+      if (on) for (const o of this._styleTargets()) this._edgesFor(o, style);
+      this.invalidate();
+      if (this.onEdges) this.onEdges(this.edgeStatus());
+    }
+    if (Q.length) this._edgesKick();
+    else for (const f of (this._edgeWaiters || []).splice(0)) f();
+  }
+  // { pending, skipped: [{nodeId, body, reason, tris}] } — a scan says why it has no lines
+  edgeStatus() {
+    const skipped = [], seen = new Set();
+    for (const o of this._styleTargets()) {
+      const ent = EDGE_CACHE.get(o.geometry); if (!ent || ent.state !== 'skip') continue;
+      let p = o; while (p && p.userData.nodeId == null && p !== this.previewGroup) p = p.parent;
+      const nodeId = p && p.userData.nodeId != null ? p.userData.nodeId : null;
+      const body = o.userData.bodyIndex != null ? o.userData.bodyIndex : null;
+      const k = nodeId + '.' + body; if (seen.has(k)) continue; seen.add(k);
+      skipped.push({ nodeId, body, reason: ent.reason, tris: ent.tris });
+    }
+    return { pending: this._edgeQueue ? this._edgeQueue.length : 0, skipped };
+  }
+  // queue the edges of everything drawn (the «Stile» pictures need them all)
+  prepareEdges() {
+    for (const o of this._styleTargets()) this._edgeEntry(o.geometry);
+    this._edgesKick();
+    return this.whenEdges();
+  }
+  whenEdges() {
+    if (!(this._edgeQueue && this._edgeQueue.length)) return Promise.resolve();
+    return new Promise(res => (this._edgeWaiters = this._edgeWaiters || []).push(res));
+  }
+
+  // One small picture of the open part per style, for the «Stile» chips: drawn
+  // with THIS renderer into a square in the corner of the canvas and read back
+  // in the same task (like snapshot()), so the user never sees a frame of it
+  // and the main camera, floor and style are back before the browser paints.
+  // Iso, framed on `box` (default: what is drawn), no floor, no axes, no bloom.
+  styleThumbs({ size = 96, styles = VISTA_STYLE, box = null, quality = 0.85 } = {}) {
+    if (!this._vista) return null;
+    const b = box && !box.isEmpty() ? box : this._modelBox();
+    if (!b) return null;
+    const r = this.renderer, cam = this._persp, cv = this.canvas;
+    const pr = r.getPixelRatio(), W = cv.width, H = cv.height;
+    // a square of 2× the picture, not of the canvas: SwiftShader pays per pixel
+    // (gearbox: 1.6 s for five canvas-sized squares)
+    const S = Math.min(Math.floor(Math.min(W, H) / pr), Math.ceil(size * 2 / pr));
+    if (S < 8) return null;
+    const vis = o => o ? o.visible : null;
+    const saved = { vista: this._vista, pos: cam.position.clone(), quat: cam.quaternion.clone(),
+      aspect: cam.aspect, view: cam.view && cam.view.enabled ? { ...cam.view } : null,
+      grid: vis(this._floorGrid), shadow: this._shadow ? this._shadow.plane.visible : null,
+      axes: this.axes.visible, origin: this._origin.visible, igrid: vis(this.inspectGrid) };
+    const out = {};
+    try {
+      if (this._floorGrid) this._floorGrid.visible = false;
+      if (this._shadow) this._shadow.plane.visible = false;
+      if (this.inspectGrid) this.inspectGrid.visible = false;
+      this.axes.visible = this._origin.visible = false;
+      cam.clearViewOffset(); cam.aspect = 1;
+      // framed on the box's 8 corners as seen from iso (a bounding sphere
+      // leaves a flat part a speck in the middle of the square)
+      const sph = b.getBoundingSphere(new THREE.Sphere()), dir = new THREE.Vector3(...VIEW_DIRS.iso).normalize();
+      const far0 = cam.far, near0 = cam.near;
+      let dist = (sph.radius || 10) / Math.sin(THREE.MathUtils.degToRad(this._fov) / 2);
+      const corners = [];
+      for (let i = 0; i < 8; i++) corners.push(new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z));
+      for (let it = 0; it < 3; it++) {
+        cam.position.copy(sph.center).addScaledVector(dir, dist);
+        cam.up.set(0, 0, 1); cam.lookAt(sph.center);
+        cam.near = Math.max(dist / 1000, 0.01); cam.far = dist * 4 + sph.radius * 4;
+        cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+        let m = 0;
+        for (const c of corners) { const q = c.clone().project(cam); m = Math.max(m, Math.abs(q.x), Math.abs(q.y)); }
+        if (!(m > 0)) break;
+        dist *= m / 0.9;                             // the part fills ~90% of the square
+      }
+      cam.position.copy(sph.center).addScaledVector(dir, dist); cam.lookAt(sph.center);
+      cam.near = Math.max(dist / 1000, 0.01); cam.far = dist * 4 + sph.radius * 4;
+      cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+      cam.near = near0; cam.far = far0;              // the projection keeps them; restored for the page
+      r.setScissorTest(true); r.setViewport(0, 0, S, S); r.setScissor(0, 0, S, S);
+      for (const st of styles) {
+        this._vista = { ...saved.vista, style: st };
+        this._restyle();
+        if (this._edgeObjs && this._edgeObjs.size) this._syncEdges();
+        r.clear(); r.render(this.scene, cam);
+        const c2 = document.createElement('canvas'); c2.width = c2.height = size;
+        c2.getContext('2d').drawImage(cv, 0, H - S * pr, S * pr, S * pr, 0, 0, size, size);
+        out[st] = c2.toDataURL('image/jpeg', quality);
+      }
+      return out;
+    } catch (e) {
+      return null;
+    } finally {
+      const c = cv.parentElement;
+      r.setScissorTest(false); r.setViewport(0, 0, c.clientWidth, c.clientHeight);
+      cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.aspect = saved.aspect;
+      cam.updateProjectionMatrix();
+      if (saved.view) cam.setViewOffset(saved.view.fullWidth, saved.view.fullHeight, saved.view.offsetX, saved.view.offsetY, saved.view.width, saved.view.height);
+      this._fitDepth();
+      if (this._floorGrid && saved.grid != null) this._floorGrid.visible = saved.grid;
+      if (this._shadow && saved.shadow != null) this._shadow.plane.visible = saved.shadow;
+      if (this.inspectGrid && saved.igrid != null) this.inspectGrid.visible = saved.igrid;
+      this.axes.visible = saved.axes; this._origin.visible = saved.origin;
+      this._vista = saved.vista;
+      this._restyle();
+      this.invalidate();
+    }
+  }
+
+  // A sheet over the bottom of the viewport (/view on a phone): move the
+  // picture's centre up into the free part, same scale — the projection's own
+  // offset, so picking, the gizmo and ✂ stay exact. 0 puts it back.
+  setViewInset(bottom = 0) {
+    const px = Math.max(0, Math.round(+bottom || 0));
+    if (px === (this._inset || 0)) return;
+    this._inset = px;
+    this._applyInset();
+    this.invalidate();
+  }
+  _applyInset() {
+    const c = this.canvas.parentElement, w = c.clientWidth, h = c.clientHeight;
+    for (const cam of [this._persp, this._ortho]) {
+      if (!cam) continue;
+      if (this._inset > 0 && w > 0 && h > 0) cam.setViewOffset(w, h, 0, this._inset / 2, w, h);
+      else cam.clearViewOffset();
+    }
+  }
+
   // Camera presets — iso / front / back / left / right / top / bottom. Animated
   // (~0.35s, the direction turns on the sphere) and framed on `box` (default:
   // the visible previews); in ortho the frustum is fitted too.
@@ -1017,6 +1452,7 @@ export class CadViewer {
     to.updateProjectionMatrix();
     this.camera = to;
     this._projection = mode;
+    if (this._inset) this._applyInset();
     this.controls.object = to; this.controls.update();
     // re-point the nav gizmo at the active camera (ViewHelper binds one camera)
     if (this.viewHelper.dispose) this.viewHelper.dispose();
@@ -1270,6 +1706,7 @@ export class CadViewer {
     const size = new THREE.Vector3(); box.getSize(size);
     if (!box.isEmpty()) this._fitDepth();
     if (!this._framed) { this.frame(); this._framed = true; }
+    if (this._vista) this._restyle();     // 👁 Vista «Stile»: new/rebuilt materials take it too
     this.refloor();                       // 👁 Vista: the floor follows (no-op without one)
     return { order, colors, meshes, size };
   }

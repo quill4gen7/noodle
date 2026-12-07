@@ -27,7 +27,10 @@
 //     group would light up every piece of the buffer. The proxy is its own
 //     object, so markGlow() puts only it on the glow layer.
 import * as THREE from 'three';
-import { makeMaterial, markGlow, ghostEdges, PALETTE } from '/static/viewer.js';
+import { makeMaterial as mkMat, markGlow, ghostEdges, baseColorOf, PALETTE } from '/static/viewer.js';
+// A look's material is marked: 👁 Vista's «Stile» restyles materials in place and
+// leaves these alone — the look of ONE piece wins over the style of the view.
+const makeMaterial = (c, f) => { const m = mkMat(c, f); m.userData.lookMat = true; return m; };
 
 export const FINISHES = [
   ['solid', 'Normale', '●'],
@@ -56,11 +59,11 @@ function kindOf(k) {                // 'mesh' (any finish) | 'line' (colour only
 function origColor(k) {
   const e = entry(k); if (!e) return null;
   const s = live.get(k);
-  if (s && s.orig) { const m = Array.isArray(s.orig) ? s.orig[0] : s.orig; return m && m.color; }
+  if (s && s.orig) { const m = Array.isArray(s.orig) ? s.orig[0] : s.orig; return baseColorOf(m); }
   const o = e.leaf.obj;
-  if (isPart(e.leaf)) { const m = o.material[e.leaf.part]; return m && m.color; }
+  if (isPart(e.leaf)) { const m = o.material[e.leaf.part]; return baseColorOf(m); }
   const m = Array.isArray(o.material) ? o.material[0] : o.material;
-  return m && m.color;
+  return baseColorOf(m);
 }
 const hexOf = c => c == null ? null : '#' + new THREE.Color(c).getHexString();
 
@@ -161,7 +164,7 @@ function paint(k) {
     for (const [n, a] of Object.entries(g.attributes)) pg.setAttribute(n, a);
     pg.setIndex(g.index);
     pg.addGroup(gr.start, gr.count, 0);       // a group, so /view's visibleBox measures just this piece
-    const proxy = new THREE.Mesh(pg, [makeMaterial(L.color || base.color, finish)]);
+    const proxy = new THREE.Mesh(pg, [makeMaterial(L.color || baseColorOf(base), finish)]);
     // a hit on the proxy names its piece the way a hit on the group would
     proxy.raycast = function (rc, out) {
       const n0 = out.length; THREE.Mesh.prototype.raycast.call(this, rc, out);
@@ -169,7 +172,7 @@ function paint(k) {
     };
     proxy.userData.lookProxy = i;
     proxy.userData.ghost = finish === 'ghost';
-    if (finish === 'ghost') proxy.add(s.edges = ghostEdges(g, L.color || base.color, gr));
+    if (finish === 'ghost') proxy.add(s.edges = ghostEdges(g, L.color || baseColorOf(base), gr));
     o.add(proxy);
     s.proxy = proxy;
     s.vis = base.visible;
@@ -179,15 +182,21 @@ function paint(k) {
   }
   s.orig = o.material;
   const src = [].concat(o.material);
-  const mats = src.map(m => makeMaterial(L.color || (m && m.color) || 0x888888, finish));
+  const mats = src.map(m => makeMaterial(L.color || baseColorOf(m) || 0x888888, finish));
   o.material = Array.isArray(s.orig) ? mats : mats[0];
   s.mats = true;
-  if (finish === 'ghost' && !o.isInstancedMesh) o.add(s.edges = ghostEdges(o.geometry, L.color || origColor(k)));
+  if (finish === 'ghost' && !o.isInstancedMesh) {
+    o.add(s.edges = ghostEdges(o.geometry, L.color || origColor(k)));
+    s.edges.userData.lookEdges = true;               // the look's, not a frozen ghost's: «Stile» keeps it
+  }
 }
 
 function refresh(keys) {
   for (const k of keys) paint(k);
   if (!V) return;
+  // a material put back by unpaint() was out of the scene while the style
+  // changed: 👁 «Stile» catches it up (in place, idempotent)
+  if (V.viewer.restyle) V.viewer.restyle();
   for (const n of V.nodes) markGlow(n.obj);
   V.viewer.syncGlow();
 }
