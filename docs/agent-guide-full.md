@@ -2288,6 +2288,29 @@ result while the workflow moves on.
   pieces); without it the ▶ player moves the meshes and the canvas stays still.
   `_tick` clears the dirty flag BEFORE it draws, so a hook that runs inside the
   frame (`scene.onBeforeRender`) and asks for another one gets it.
+- **👁 Vista — how the part is LOOKED AT** (`PLAN_VIEW_VISTA.md`, F1 done:
+  Sfondo / Piano / Camera; F2 Stili, F3 editor + `/screenshot` still to do).
+  The look is in `viewer.js` (one renderer): `setVista({bg, floor, under,
+  axes, headlight})` / `getVista()` / `refloor()` / `viewFrom(name, {box})`;
+  the UI is `webui/view-vista.js` (👁 button top-left, popover / bottom sheet
+  under 760px, `▦ ◐ ∅` floor toggle by the gizmo, keys P V 0 1 3 7, Ctrl/Alt/
+  Shift+digit = opposite side; Persp/Ortho moved here from the pieces' bar and
+  the ⋯ menu). /view default: adaptive faded grid UNDER the part, no axes/origin
+  (`VISTA_VIEW`); the editor never calls setVista, so `_vista === null` keeps
+  its fixed 200 mm grid at Z=0 + axes. State: `localStorage noodle:view:vista`,
+  hash `vista=light,shadow,z0,axes,head` (only non-default tokens, any order,
+  unknown ones skipped; a link wins and is NOT written to localStorage — only
+  a user's click is). Traps: **`snapshot()` always draws with `VISTA_THUMB`**
+  (dark, no floor, no axes/origin) and restores the user's vista in its
+  `finally` — gen thumbnails are write-once, the first visitor's «Chiaro +
+  Ombra» would otherwise be everyone's card (note view shots use it too,
+  as they hid the grid before). The floor stands under `floorBoxOf()` = /view's
+  `motionBox()` (visible pieces over the whole timeline, the box framing uses),
+  re-measured in `apply()`, never per frame — a playing timeline does not make
+  it jitter. Floor, shadow plane and origin are `raycast = () => {}` and are not
+  in `previewGroup`. The contact shadow switches `renderer.shadowMap` on only
+  while it is the floor (a ~0-intensity light that only casts); its shadow is of
+  the WHOLE piece even under ✂ (no `clipShadows`), caps are unaffected.
 - **✂ Sezione — one plane, the cut face hatched** (`PLAN_VIEW_SECTION.md` §1
   phase 1). ONE state, two ways in: ✂ beside Tutti/Inverti/Inquadra (key X,
   floating X/Y/Z · slider · ⇄ · ✕ bar) and the `section` tool in ✎ Disegna's

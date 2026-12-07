@@ -103,7 +103,7 @@ Due cose emerse dalle prove:
 
 ## 5. Fasi
 
-**F1 — Piano e camera** (il problema segnalato, piccola)
+**F1 — Piano e camera** (il problema segnalato, piccola) — ✅ **fatta** (ramo `feat/vv-f1`, 2026-12-07; quill ha deciso: griglia adattiva sotto il pezzo, assi spenti in /view, editor in F3). API in `viewer.js`: `setVista` / `getVista` / `refloor` / `floorBoxOf` / `viewFrom`, `VISTA_VIEW` / `VISTA_THUMB`; UI in `webui/view-vista.js`; test `tests/test_view_vista.py` + `tests/ui/view-vista.test.cjs`. Rispetto al piano: la griglia copre ~2,2× il pezzo (mezza estensione 1,1×) e sfuma dal 40%; Griglia e Ombra sono esclusive (l'ombra non sta sotto la griglia); le miniature (anche gli scatti delle note) usano `VISTA_THUMB` = scuro, niente piano, niente assi/origine.
 - `viewer.js`: `setFloor('grid'|'shadow'|'none', {under, axes})` con griglia adattiva e
   sfumata, ricalcolata a ogni `renderPreviews`; `viewFrom(dir)`; luce dalla camera; sfondi.
 - `view.html` + nuovo `webui/view-vista.js`: bottone 👁 Vista, pannello/foglio con Sfondo,
