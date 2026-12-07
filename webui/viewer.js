@@ -189,8 +189,9 @@ export function syncGhostEdges(mesh, color) {
 // triangles are skipped. Yields every `slice` triangles; returns
 // { pos: Float32Array (2 points per segment), tri: Uint32Array (the triangle
 // each segment came from — so the caller can split them by geometry group),
-// tris, segs, chain, ends } — chain / ends = the share of the edges' vertices
-// met by exactly two / one of them (edgeVerdict reads them).
+// tris, segs, chain, ends, kinks } — chain / ends = the share of the edges'
+// vertices met by exactly two / one of them, kinks = the share of those met by
+// two where the chain turns by more than 45° (edgeVerdict reads them).
 export function* sharpEdgesJob(P, I, { deg = 30, slice = 20000 } = {}) {
   const nt = I ? I.length / 3 : P.length / 9;
   const vid = I ? (k => I[k]) : (k => k);
@@ -208,12 +209,15 @@ export function* sharpEdgesJob(P, I, { deg = 30, slice = 20000 } = {}) {
   const nw = first.length, cosT = Math.cos(deg * Math.PI / 180);
   const fn = new Float32Array(3 * nt);
   const deg8 = new Uint8Array(nw);              // edges met at each welded vertex (for edgeVerdict)
+  const nb = new Int32Array(2 * nw);            // its first two neighbours along the edges (kinks)
   const open = new Map();                       // edge key → triangle + 1 (and which side)
   const out = [], otri = [];
   const emit = (a, b, t) => {
     const va = first[a], vb = first[b];
     out.push(P[3 * va], P[3 * va + 1], P[3 * va + 2], P[3 * vb], P[3 * vb + 1], P[3 * vb + 2]);
     otri.push(t);
+    if (deg8[a] < 2) nb[2 * a + deg8[a]] = b;
+    if (deg8[b] < 2) nb[2 * b + deg8[b]] = a;
     if (deg8[a] < 255) deg8[a]++;
     if (deg8[b] < 255) deg8[b]++;
   };
@@ -240,10 +244,21 @@ export function* sharpEdgesJob(P, I, { deg = 30, slice = 20000 } = {}) {
     const p = Math.floor(key / nw), q = key - p * nw;
     emit(p, q, o - 1);
   }
-  let nn = 0, n1 = 0, n2 = 0;
-  for (let w = 0; w < nw; w++) if (deg8[w]) { nn++; if (deg8[w] === 1) n1++; else if (deg8[w] === 2) n2++; }
+  let nn = 0, n1 = 0, n2 = 0, nk = 0;
+  for (let w = 0; w < nw; w++) {
+    if (!deg8[w]) continue;
+    nn++;
+    if (deg8[w] === 1) { n1++; continue; }
+    if (deg8[w] !== 2) continue;
+    n2++;
+    const o = 3 * first[w], p = 3 * first[nb[2 * w]], q = 3 * first[nb[2 * w + 1]];
+    const ax = P[p] - P[o], ay = P[p + 1] - P[o + 1], az = P[p + 2] - P[o + 2];
+    const bx = P[q] - P[o], by = P[q + 1] - P[o + 1], bz = P[q + 2] - P[o + 2];
+    const d = ax * bx + ay * by + az * bz, l = Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz);
+    if (l > 0 && d > -0.7071 * l) nk++;       // the chain turns by more than 45° here
+  }
   return { pos: new Float32Array(out), tri: new Uint32Array(otri), tris: nt, segs: otri.length,
-           chain: nn ? n2 / nn : 1, ends: nn ? n1 / nn : 0 };
+           chain: nn ? n2 / nn : 1, ends: nn ? n1 / nn : 0, kinks: n2 ? nk / n2 : 0 };
 }
 // Which pieces get NO edges, and why (pure, tests/ui/view-vista.test.cjs).
 // 'heavy' is decided before any work: past EDGE_MAX_TRIS the job is not run.
@@ -259,13 +274,23 @@ export function* sharpEdgesJob(P, I, { deg = 30, slice = 20000 } = {}) {
 //         segs/tris 0.78 (the web)
 // A field of boxes (perlin-noise: 484 bars) is chain 0, ends 0, segs/tris 1.0:
 // all corners — a network, not noise, which is why the web test wants SOME
-// chain. The margin to CAD is thin (0.51 vs 0.56): a real scan under the
-// triangle cap may land either side. A small piece is never called noisy.
+// chain. A small piece is never called noisy.
+// Those two rules MISSED the first real scan (minizprime, 98k triangles, an
+// STL arriving as a Face): its noise is so fine that almost every triangle edge
+// is sharp, and the edges join into long chains (chain 0.72-0.79, ends
+// 0.03-0.12) — on paper a thread. What gives it away is how a chain TURNS:
+// `kinks` = the share of chain vertices where it turns by more than 45°. A CAD
+// rim runs straight or bends gently; scan noise zigzags. Measured 2026-12-08
+// with sharpEdgesJob on all 442 gens on the gpunix (332 distinct pieces over
+// 5000 triangles): the two real scans 0.62 and 0.79, then imported printer
+// STLs 0.19-0.27, every modelled part ≤ 0.17. So kinks > 0.4 is noisy whatever
+// the chains say.
 export const EDGE_MAX_TRIS = 150000;
-export const EDGE_NOISY = { tris: 5000, segs: 300, chain: 0.55, ends: 0.2, ratio: 0.7 };
+export const EDGE_NOISY = { tris: 5000, segs: 300, chain: 0.55, ends: 0.2, ratio: 0.7, kinks: 0.4 };
 export function edgeVerdict(tris, r) {
   if (tris > EDGE_MAX_TRIS) return 'heavy';
   if (!r || tris < EDGE_NOISY.tris || r.segs < EDGE_NOISY.segs) return null;
+  if (r.kinks > EDGE_NOISY.kinks) return 'noisy';                        // a zigzag
   if (r.chain >= EDGE_NOISY.chain) return null;
   if (r.ends > EDGE_NOISY.ends) return 'noisy';                          // scratches
   if (r.chain > 0.1 && r.segs / tris > EDGE_NOISY.ratio) return 'noisy'; // a web
@@ -1245,12 +1270,12 @@ export class CadViewer {
       if (!r.done) continue;
       Q.shift(); ent.job = null; finished = true;
       const res = r.value;
-      ent.segs = res.segs; ent.chain = res.chain; ent.ends = res.ends; ent.wall = performance.now() - ent.t0;
+      ent.segs = res.segs; ent.chain = res.chain; ent.ends = res.ends; ent.kinks = res.kinks; ent.wall = performance.now() - ent.t0;
       ent.reason = edgeVerdict(ent.tris, res);
       if (ent.reason) ent.state = 'skip';
       else { ent.state = 'done'; ent.pos = res.pos; ent.tri = res.tri; }
       (this.edgeLog = this.edgeLog || []).push({ tris: ent.tris, segs: ent.segs, chain: +ent.chain.toFixed(3),
-        ms: +ent.ms.toFixed(1), wall: +ent.wall.toFixed(1), ends: +ent.ends.toFixed(3), state: ent.state, reason: ent.reason });
+        ms: +ent.ms.toFixed(1), wall: +ent.wall.toFixed(1), ends: +ent.ends.toFixed(3), kinks: +ent.kinks.toFixed(3), state: ent.state, reason: ent.reason });
     }
     if (finished) {
       const v = this._vista, style = v && v.style;

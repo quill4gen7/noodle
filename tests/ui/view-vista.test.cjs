@@ -137,6 +137,25 @@ test('which pieces get no edges: heavy before any work, noisy after', () => {
   assert.equal(E.edgeVerdict(120000, { segs: 1727, chain: 0.508, ends: 0.369 }), 'noisy');
   assert.equal(E.edgeVerdict(120000, { segs: 93419, chain: 0.248, ends: 0.032 }), 'noisy');  // the web
   assert.equal(E.edgeVerdict(12, { segs: 12, chain: 0, ends: 1 }), null);                // a cube is not a scan
+  // the real scans on the gpunix (minizprime): long chains that zigzag
+  assert.equal(E.edgeVerdict(97980, { segs: 70679, chain: 0.723, ends: 0.026, kinks: 0.794 }), 'noisy'); // telaio
+  assert.equal(E.edgeVerdict(97995, { segs: 21263, chain: 0.787, ends: 0.116, kinks: 0.624 }), 'noisy'); // testa
+  // the highest kinks among modelled/printed parts: they keep their edges
+  assert.equal(E.edgeVerdict(38722, { segs: 1433, chain: 0.94, ends: 0.013, kinks: 0.265 }), null);     // imported STL
+  assert.equal(E.edgeVerdict(36218, { segs: 20716, chain: 0.80, ends: 0.002, kinks: 0.09 }), null);     // a Tr16 thread
+});
+test('kinks: a zigzag chain turns, a polygon rim does not', () => {
+  // a flat strip folded every other edge (a zigzag of creases) vs a 64-gon prism
+  const zig = [], zi = [];
+  for (let i = 0; i <= 40; i++) { const x = i, y = (i % 2) * 1; zig.push(x, y, 0, x, y, 4); }
+  for (let i = 0; i < 40; i++) { const a = 2 * i; zi.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  const rz = runJob(E.sharpEdgesJob(new Float32Array(zig), new Uint32Array(zi)));
+  const n = 64, pr = [], pi = [];
+  for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; pr.push(10 * Math.cos(t), 10 * Math.sin(t), 0, 10 * Math.cos(t), 10 * Math.sin(t), 5); }
+  for (let i = 0; i < n; i++) { const a = 2 * i, b = 2 * ((i + 1) % n); pi.push(a, b, a + 1, a + 1, b, b + 1); }
+  const rp = runJob(E.sharpEdgesJob(new Float32Array(pr), new Uint32Array(pi)));
+  assert.ok(rp.kinks < 0.05, 'rim ' + rp.kinks);
+  assert.ok(rz.kinks > 0.4, 'zigzag ' + rz.kinks);
 });
 
 // precedence: run viewer.js's styleMaterial against the vendored three
