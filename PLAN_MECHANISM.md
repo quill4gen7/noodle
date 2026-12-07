@@ -646,3 +646,46 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
   cremagliera = formula; corona con un dente su +X e un vano a mezzo passo.
 - Esempio `planetary-rack`: epicicloidale con un pignone sull'albero del sole
   che spinge una cremagliera (56,55 mm per giro).
+
+## Registro del punto 7e — elicoidali e conici (2026-12-07)
+
+- Elicoidali: parametro `helix` (gradi, + = elica destra) su `SpurGear`,
+  `RingGear` e `Rack`. Il `module` è quello NORMALE (quello del creatore, e
+  quello che due elicoidali in presa hanno in comune); il profilo trasversale
+  usa m/cos β e l'angolo di pressione trasversale atan(tan α/cos β), con
+  addendum e dedendum ancora m e 1,25m. I denti sono un'estrusione con
+  torsione esatta (`Solid.extrude_linear_with_rotation`, guida ausiliaria
+  elicoidale): il dente 0 sta a ±s·tan β/r alle due facce, verificato al
+  1e-6°. La cremagliera elicoidale è un loft rigato tra due sezioni traslate.
+- Corona elicoidale: cilindro meno un utensile torto che sporge dalle facce
+  costava 25 s (ogni faccia torta tagliata dai tappi); ora la corona è CUCITA
+  (superficie torta dei vani + cilindro esterno + due tappi a corona circolare):
+  stesso volume al 1e-10, 2,3 s.
+- Conici dritti: nodo `BevelGear(teeth, mate_teeth, shaft_angle)`, `at` =
+  APICE, denti lungo `axis` (che ora accetta anche -x/-y/-z, per tutti gli
+  ingranaggi). Tredgold: evolvente della ruota virtuale z/cos δ sviluppata sul
+  cono complementare, avvolta su di esso e proiettata dall'apice; ogni fianco è
+  una retta per l'apice, quindi i denti sono UN loft rigato tra due sezioni
+  simili, intersecato col grezzo (cono complementare, cono frontale, facce
+  piane dietro e davanti). ~3,6 s per 20 denti, quasi tutto nell'intersezione.
+- Solutore: una sola regola per tutte le coppie. Nel punto primitivo P la fase
+  del dente u (frazione di passo, 0 = dente centrato su P; per un'elica corretta
+  di s·tan β/r, per una cremagliera lungo `dir`) e la direzione w in cui la
+  superficie primitiva corre: u_a + σ·u_b = 1/2 (mod 1), σ = −segno(w_a·w_b).
+  Sostituisce le tre formule (esterna, interna, cremagliera): i 72 test di prima
+  passano invariati. Coppia conica: stesso apice, angolo tra gli assi = δa+δb,
+  stessa distanza di cono. Coppia elicoidale: l'interasse usa il modulo
+  trasversale e le eliche devono tenere la fase costante lungo la faccia
+  (tan βa + σ·tan βb·(na·nb) = 0), altrimenti errore con l'angolo giusto.
+- Verifiche con i denti veri, nessuna collisione e gioco minimo dal report:
+  elicoidali 14/21 a ±20° 0,094 mm; corona 42 + pignone 15 a 15° 0,076; pignone
+  e cremagliera a 15° 0,088 (68,30 mm per giro = 2π·r trasversale); conici
+  20/20 e 15/30 a 90°, 16/24 a 60°: nessuna collisione, 15/30 0,078 mm. Prova
+  del contrario: due conici guidati con la fase sbagliata si compenetrano per
+  93 mm³, quindi il controllo vede davvero i denti.
+- Esempio `bevel-helical`: pignone 14 (elica dx) → ruota 28 (elica sx) → sullo
+  stesso albero un conico 16 → conico 24 a 90°. Report: rapporti −0,5 e 0,667,
+  gioco minimo 0,068 mm sui conici e 0,094 sugli elicoidali.
+- Fuori: conici a spirale e ipoidi, elicoidali ad assi sghembi (ruote
+  incrociate) e vite senza fine — tutti hanno strisciamento lungo il dente e
+  un'altra cinematica del contatto.

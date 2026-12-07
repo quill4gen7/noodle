@@ -662,6 +662,18 @@ Nodes, category `mechanism`:
   rack on a prismatic Joint (no slide: the pinion decides it, π·m·z per turn;
   a slide: it turns the pinion) or a fixed one (a track a pinion on a sliding
   carriage rolls along). `examples/planetary-rack`.
+- HELICAL: `helix` (°, + = right hand) on SpurGear / RingGear / Rack. `module`
+  is then the NORMAL module: pitch Ø = m·z/cos(helix), so centre distances
+  grow by 1/cos(helix) — place them there. Two external helicals: equal and
+  OPPOSITE helices; a ring and its pinion, or a rack and its pinion: the SAME.
+  A pair placed in mesh with the wrong hand is an error naming the angle that
+  fits.
+- `BevelGear(teeth, mate_teeth, shaft_angle)` — turns the motion through an
+  angle. `at` = the APEX (where the two axes cross), teeth along `axis` from it
+  (`axis` takes -x/-y/-z too). The pair = two BevelGears on the SAME `at`,
+  teeth/mate swapped, axes `shaft_angle` apart (z and x for 90°). `module` is
+  at the outer end. `examples/bevel-helical` (helical pair + bevel pair on one
+  shaft: a right-angle drive).
 - `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
   slider-crank); the free bodies are solved every frame — free angles AND the
   slide of an undriven prismatic Joint in the loop (the piston: give it no

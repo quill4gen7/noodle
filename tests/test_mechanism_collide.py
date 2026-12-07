@@ -461,3 +461,86 @@ def test_a_real_planetary_set_runs_without_touching():
     k = tr["names"].index("sun")
     assert tr["turn"][k][-1] - tr["turn"][k][0] == pytest.approx(120 * (1 + zr / zs), abs=1e-6)
     assert not tr["conflicts"], out["report"]
+
+
+# --- helical and bevel gears, real teeth -------------------------------------
+def _pair_runs_clean(a, b, keys="0:0, 1:200", frames=60, **jb):
+    ja = G["_joint"]([a], _kind="revolute", _turn=G["_keyframes"](keys), _id="a", _name="a")
+    jb_ = G["_joint"]([b], _kind=jb.pop("kind", "revolute"), _id="b", _name="b", **jb)
+    out = G["_mechanism"]([ja, jb_], 1.0, 0.0, 0.0, "clash", frames)
+    _no_clash(out)
+    assert not out["trace"]["conflicts"], out["report"]
+    return out
+
+
+def test_the_helix_turns_tooth_zero_by_s_tan_beta_over_r():
+    z, m, w, b = 20, 2.0, 10.0, 20.0
+    g = G["_spur_gear"](z, m, w, 6.0, "z", 20.0, 0.1, 0.0, None, b)
+    mt = m / math.cos(math.radians(b))
+    tw = math.degrees(w / 2 * math.tan(math.radians(b)) / (mt * z / 2))
+    for zz, sgn in ((-w / 2, -1), (w / 2, 1)):
+        tips = [math.degrees(math.atan2(v.Y, v.X)) for v in g.vertices()
+                if abs(v.Z - zz) < 1e-6 and math.hypot(v.X, v.Y) > mt * z / 2 + 0.9 * m]
+        near = [a for a in tips if abs(a - sgn * tw) < 3.0]
+        assert sum(near) / len(near) == pytest.approx(sgn * tw, abs=1e-6)
+    assert g._noodle_gear["mt"] == pytest.approx(mt)
+
+
+def test_real_helical_gears_run_without_touching():
+    m, b = 2.0, 20.0
+    mt = m / math.cos(math.radians(b))
+    a = G["_spur_gear"](14, m, 8.0, 4.0, "z", 20.0, 0.1, 0.0, None, b)
+    bb = G["_spur_gear"](21, m, 8.0, 4.0, "z", 20.0, 0.1, 0.0, V(mt * 35 / 2, 0, 0), -b)
+    _pair_runs_clean(a, bb)
+
+
+def test_a_real_helical_ring_and_rack_run_without_touching():
+    m, b = 1.5, 15.0
+    mt = m / math.cos(math.radians(b))
+    ring = G["_ring_gear"](42, m, 6.0, 3.0, "z", 20.0, 0.1, 0.0, None, b)
+    assert ring.is_valid
+    pin = G["_spur_gear"](15, m, 6.0, 3.0, "z", 20.0, 0.1, 0.0, V(mt * 27 / 2, 0, 0), b)
+    _pair_runs_clean(ring, pin, keys="0:0, 1:60")
+    pin = G["_spur_gear"](14, m, 6.0, 4.0, "z", 20.0, 0.1, 7.0, V(40, mt * 7, 0), b)
+    rk = G["_rack"](30, m, 6.0, 4.0, 20.0, 0.1, V(0, 0, 0), b)
+    assert rk._noodle_gear["length"] == pytest.approx(30 * math.pi * mt)
+    _pair_runs_clean(pin, rk, keys="0:0, 1:-250", kind="prismatic")
+
+
+def test_signed_axes_put_tooth_zero_where_the_data_says():
+    for ax in ("x", "-x", "y", "-y", "-z"):
+        g = G["_spur_gear"](20, 2.0, 6.0, 4.0, ax, 20.0, 0.1, 30.0, V(5, 6, 7))
+        d = g._noodle_gear
+        c, x = d["center"], d["xref"]
+        r = 20 + 0.5                                  # between pitch and tip
+        assert g.is_inside(V(*(c[i] + r * x[i] for i in range(3)))), ax
+        n = d["axis"]
+        assert g.is_inside(V(*(c[i] + 16 * x[i] + 2.5 * n[i] for i in range(3)))), ax
+
+
+@pytest.mark.parametrize("za,zb,shaft", [(20, 20, 90.0), (15, 30, 90.0), (16, 24, 60.0)])
+def test_real_bevel_gears_run_without_touching(za, zb, shaft):
+    S = math.radians(shaft)
+    axb = {90.0: "x"}.get(shaft)
+    a = G["_bevel_gear"](za, zb, 2.0, 6.0, shaft, 4.0, "z", 20.0, 0.1, 0.0, V(0, 0, 0))
+    if axb:
+        b = G["_bevel_gear"](zb, za, 2.0, 6.0, shaft, 4.0, axb, 20.0, 0.1, 0.0, V(0, 0, 0))
+    else:
+        b = G["Rot"](0, shaft, 0) * G["_bevel_gear"](zb, za, 2.0, 6.0, shaft, 4.0, "z",
+                                                     20.0, 0.1, 0.0, V(0, 0, 0))
+    assert a.is_valid and b.is_valid
+    out = _pair_runs_clean(a, b, keys="0:0, 1:%g" % (360.0 / za * 3))
+    tr = out["trace"]
+    assert abs(tr["turn"][1][-1] - tr["turn"][1][0]) == pytest.approx(360.0 / zb * 3, abs=1e-6)
+    assert "bevel" in out["report"]
+
+
+def test_the_bevel_pitch_point_is_on_both_pitch_cones():
+    a = G["_bevel_gear"](15, 30, 2.0, 6.0, 90.0, 0.0, "z", 20.0, 0.1, 0.0, V(0, 0, 0))
+    d = a._noodle_gear
+    assert d["cone"] == pytest.approx(math.atan(15 / 30))
+    assert d["center"][2] == pytest.approx(15 / math.tan(d["cone"]))
+    # the outer pitch circle (r=15, z=30) cuts through the middle of tooth 0
+    assert a.is_inside(V(15.0, 0, 30.0 - 0.01))
+    bb = a.bounding_box()
+    assert bb.max.X == pytest.approx(15 + 2 * math.cos(d["cone"]), abs=0.05)

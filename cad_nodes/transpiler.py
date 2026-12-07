@@ -2844,10 +2844,12 @@ def _animate(_shape, _motion=None, _t=1.0, _hold=0.0):
 
 
 def _gear_profile(_z, _m, _pa_deg=20.0, _backlash=0.1, _n_flank=8, _n_arc=3,
-                  _add=1.0, _ded=1.25):
+                  _add=1.0, _ded=1.25, _count=None):
     \"\"\"Closed 2D involute outline of a spur gear, tooth 0 centred on +X.
     `_backlash` = mm of circumferential play taken off each tooth at the pitch
-    circle. Below the base circle the flank runs radially down to the root.\"\"\"
+    circle. Below the base circle the flank runs radially down to the root.
+    `_z` may be fractional (a bevel's virtual gear) with `_count` = how many
+    teeth to emit, each followed by its root.\"\"\"
     def inv(a):
         return math.tan(a) - a
     pa = math.radians(_pa_deg)
@@ -2864,7 +2866,7 @@ def _gear_profile(_z, _m, _pa_deg=20.0, _backlash=0.1, _n_flank=8, _n_arc=3,
     rs = [r0 + (ra - r0) * (i / _n_flank) for i in range(_n_flank + 1)]
     pitch = 2 * math.pi / _z
     pts = []
-    for k in range(_z):
+    for k in range(int(round(_z)) if _count is None else int(_count)):
         c = k * pitch
         right = [(r, c - flank(r)) for r in rs]
         left = [(r, c + flank(r)) for r in reversed(rs)]
@@ -2895,8 +2897,34 @@ def _loc_mat(_shape):
     return M
 
 
+def _helix_of(_m, _pa, _helix, _backlash):
+    \"\"\"(beta rad, transverse module, transverse pressure angle °, transverse
+    backlash) of a helical gear whose `_m` is the NORMAL module — the one a
+    hob is sold by, and the one two meshing helicals share.\"\"\"
+    b = math.radians(float(_helix or 0.0))
+    if abs(b) > math.radians(45.0) + 1e-9:
+        raise ValueError("helix angle %.1f° is past ±45°" % float(_helix))
+    cb = math.cos(b)
+    return (b, float(_m) / cb,
+            math.degrees(math.atan(math.tan(math.radians(float(_pa))) / cb)),
+            float(_backlash) / cb)
+
+
+def _twisted_prism(pts, w, twist_deg):
+    \"\"\"The outline `pts` (XY) extruded over z in [-w/2, w/2], turning by
+    `twist_deg` from bottom to top about +Z — a helical gear's teeth. The
+    section at z=0 is `pts` itself, so the phase is read at the middle.\"\"\"
+    if abs(twist_deg) < 1e-9:
+        g = extrude(make_face(Polyline(*pts, close=True)), amount=w)
+        return g.moved(Pos(0, 0, -w / 2.0))
+    wire = Wire.make_polygon([Vector(x, y, 0) for x, y in pts], close=True)
+    wire = Rot(0, 0, -twist_deg / 2.0) * wire
+    g = Solid.extrude_linear_with_rotation(wire, (0, 0, 0), (0, 0, w), twist_deg)
+    return g.moved(Pos(0, 0, -w / 2.0))
+
+
 def _spur_gear(_teeth, _module, _width, _bore=0.0, _axis="z", _pa=20.0,
-               _backlash=0.1, _phase=0.0, _at=None):
+               _backlash=0.1, _phase=0.0, _at=None, _helix=0.0):
     \"\"\"A real involute spur gear (B-Rep), centred on `_at`, face width centred
     there too, turning about `_axis`. It carries its tooth data on the shape
     (`_noodle_gear`), in WORLD terms plus the Location it had when built: a
@@ -2910,20 +2938,20 @@ def _spur_gear(_teeth, _module, _width, _bore=0.0, _axis="z", _pa=20.0,
         raise ValueError("a spur gear needs at least 6 teeth (got %d)" % z)
     if m <= 0 or w <= 0:
         raise ValueError("module and face width must be positive")
-    rf = m * z / 2.0 - 1.25 * m
+    b, mt, pat, blt = _helix_of(m, _pa, _helix, _backlash)
+    rf = mt * z / 2.0 - 1.25 * m
     if _bore and float(_bore) / 2.0 >= rf - 0.5 * m:
         raise ValueError("bore Ø %.2f does not fit inside the root circle Ø %.2f "
                          "of a %d-tooth module-%g gear" % (float(_bore), 2 * rf, z, m))
-    pts = _gear_profile(z, m, float(_pa), float(_backlash))
-    g = extrude(make_face(Polyline(*pts, close=True)), amount=w)
-    g = g.moved(Pos(0, 0, -w / 2.0))
+    pts = _gear_profile(z, mt, pat, blt, _add=math.cos(b), _ded=1.25 * math.cos(b))
+    g = _twisted_prism(pts, w, math.degrees(w * math.tan(b) / (mt * z / 2.0)))
     if _bore and float(_bore) > 0:
         g = g - Cylinder(float(_bore) / 2.0, w)
-    return _gear_place(g, z, m, w, _pa, _axis, _phase, _at)
+    return _gear_place(g, z, m, w, _pa, _axis, _phase, _at, helix=b, mt=mt)
 
 
 def _ring_gear(_teeth, _module, _width, _rim=3.0, _axis="z", _pa=20.0,
-               _backlash=0.1, _phase=0.0, _at=None):
+               _backlash=0.1, _phase=0.0, _at=None, _helix=0.0):
     \"\"\"An INTERNAL involute gear (a ring): teeth pointing inward, the gear a
     planetary set or a ring drive turns in. Its tooth SPACES are the teeth of an
     external gear of the same module and count with addendum and dedendum
@@ -2940,33 +2968,60 @@ def _ring_gear(_teeth, _module, _width, _rim=3.0, _axis="z", _pa=20.0,
     rim = float(_rim)
     if rim <= 0:
         raise ValueError("the rim (wall outside the tooth roots) must be positive")
-    ro = m * z / 2.0 + 1.25 * m + rim
-    pts = _gear_profile(z, m, float(_pa), -float(_backlash), _add=1.25, _ded=1.0)
-    cut = extrude(make_face(Polyline(*pts, close=True)), amount=w + 2)
-    cut = Rot(0, 0, 180.0 / z) * cut.moved(Pos(0, 0, -w / 2.0 - 1))
-    g = Cylinder(ro, w) - cut
-    return _gear_place(g, z, m, w, _pa, _axis, _phase, _at, internal=True)
+    b, mt, pat, blt = _helix_of(m, _pa, _helix, _backlash)
+    ro = mt * z / 2.0 + 1.25 * m + rim
+    cb = math.cos(b)
+    pts = _gear_profile(z, mt, pat, -blt, _add=1.25 * cb, _ded=1.0 * cb)
+    if abs(b) < 1e-12:
+        cut = _twisted_prism(pts, w + 2, 0.0)
+        g = Cylinder(ro, w) - Rot(0, 0, 180.0 / z) * cut
+    else:
+        # helical: SEW the ring from the twisted tooth surface, the outer
+        # cylinder and two annular caps. Cylinder minus a twisted cutter that
+        # overshoots the faces costs 25 s (every swept face cut by the caps);
+        # this is the same solid, exact volume, in the time of the sweep.
+        cut = _twisted_prism(pts, w, math.degrees(w * math.tan(b) / (mt * z / 2.0)))
+        flat = [f for f in cut.faces() if f.geom_type == GeomType.PLANE
+                and abs(abs(f.normal_at().Z) - 1.0) < 1e-9]
+        side = [f for f in cut.faces() if f not in flat]
+        outer = [f for f in Cylinder(ro, w).faces() if f.geom_type != GeomType.PLANE]
+        caps = [Face(Wire([Edge.make_circle(ro, Plane.XY.offset(f.center().Z))]),
+                     [f.outer_wire()]) for f in flat]
+        g = Rot(0, 0, 180.0 / z) * Solid(Shell(side + outer + caps))
+        if not g.is_valid:
+            raise ValueError("the helical ring did not close into a valid solid")
+    return _gear_place(g, z, m, w, _pa, _axis, _phase, _at, internal=True,
+                       helix=b, mt=mt)
 
 
-def _gear_place(g, z, m, w, _pa, _axis, _phase, _at, internal=False):
+def _gear_place(g, z, m, w, _pa, _axis, _phase, _at, internal=False,
+                helix=0.0, mt=None, lift=0.0, **extra):
     \"\"\"Phase, axis and `at` for a gear built about +Z at the origin, and the
-    `_noodle_gear` data a Mechanism reads.\"\"\"
+    `_noodle_gear` data a Mechanism reads. `_axis` is x/y/z or -x/-y/-z (which
+    way +Z of the build goes: on a bevel gear, from the apex to the teeth).
+    `lift` = where the gear's reference centre sits on its axis (a bevel's
+    pitch circle is above its apex).\"\"\"
     import numpy as _np
     if float(_phase):
         g = Rot(0, 0, float(_phase)) * g
-    ax = str(_axis).lower()
-    if ax == "x":
-        g = Rot(0, 90, 0) * g
-    elif ax == "y":
-        g = Rot(-90, 0, 0) * g
+    ax = str(_axis).lower().strip()
+    rots = {"x": ((0, 90, 0), [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]),
+            "y": ((-90, 0, 0), [[1, 0, 0], [0, 0, 1], [0, -1, 0]]),
+            "-x": ((0, -90, 0), [[0, 0, -1], [0, 1, 0], [1, 0, 0]]),
+            "-y": ((90, 0, 0), [[1, 0, 0], [0, 0, -1], [0, 1, 0]]),
+            "-z": ((180, 0, 0), [[1, 0, 0], [0, -1, 0], [0, 0, -1]])}
+    if ax in rots:
+        g = Rot(*rots[ax][0]) * g
+        R = _np.array(rots[ax][1], dtype=float)
+    else:
+        R = _np.eye(3)
     p = _pt(_at)
     if p is not None:
         g = Pos(p.X, p.Y, p.Z) * g
-    R = {"x": _np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0.0]]),
-         "y": _np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0.0]])}.get(ax, _np.eye(3))
     ph = math.radians(float(_phase))
     xref = R @ _np.array([math.cos(ph), math.sin(ph), 0.0])
-    c = [0.0, 0.0, 0.0] if p is None else [p.X, p.Y, p.Z]
+    c = _np.zeros(3) if p is None else _np.array([p.X, p.Y, p.Z], dtype=float)
+    c = c + R @ _np.array([0.0, 0.0, float(lift)])
     g._noodle_gear = {"z": z, "m": m, "width": w, "pa": float(_pa),
                       "center": [float(v) for v in c],
                       "axis": [float(v) for v in R @ _np.array([0, 0, 1.0])],
@@ -2974,10 +3029,86 @@ def _gear_place(g, z, m, w, _pa, _axis, _phase, _at, internal=False):
                       "loc": _loc_mat(g).tolist()}
     if internal:
         g._noodle_gear["internal"] = True
+    if helix:
+        g._noodle_gear["helix"] = float(helix)
+    if mt is not None and abs(mt - m) > 1e-12:
+        g._noodle_gear["mt"] = float(mt)
+    g._noodle_gear.update(extra)
     return g
 
 
-def _rack(_teeth, _module, _width, _height=5.0, _pa=20.0, _backlash=0.1, _at=None):
+def _bevel_gear(_teeth, _mate, _module, _width, _shaft=90.0, _bore=0.0, _axis="z",
+                _pa=20.0, _backlash=0.1, _phase=0.0, _at=None):
+    \"\"\"A straight BEVEL gear (B-Rep) that meshes with a `_mate`-tooth bevel
+    gear whose axis meets its own at `_shaft` degrees. `_at` is the APEX — the
+    point where the two axes cross — and the teeth sit along +`_axis` from it,
+    so two bevel gears built with the same `at` (and teeth/mate swapped) mesh
+    where their axes meet. `_module` and `_width` are the module at the OUTER
+    end and the face width along the cone.
+
+    Tredgold: the tooth profile is the involute of the VIRTUAL spur gear
+    (z/cos δ teeth) developed on the back cone, wrapped onto it, and every
+    flank is a straight line through the apex — the section at any plane
+    across the axis is the same outline scaled, so the teeth are one ruled
+    loft between two similar sections, trimmed by the blank (back cone, front
+    cone, flat back and front faces).\"\"\"
+    import numpy as _np
+    z, zm = int(round(float(_teeth))), int(round(float(_mate)))
+    m, b = float(_module), float(_width)
+    S = math.radians(float(_shaft))
+    if z < 6 or zm < 6:
+        raise ValueError("a bevel pair needs at least 6 teeth on each gear (got %d, %d)"
+                         % (z, zm))
+    if m <= 0 or b <= 0:
+        raise ValueError("module and face width must be positive")
+    if not math.radians(10.0) <= S <= math.radians(170.0):
+        raise ValueError("shaft angle %.1f° is outside 10–170°" % float(_shaft))
+    d = math.atan2(math.sin(S), zm / float(z) + math.cos(S))     # pitch angle
+    if math.cos(d) < 0.17:
+        raise ValueError("pitch angle %.1f° — that is a crown gear (a flat disc); use "
+                         "fewer teeth on this gear or more on the mate" % math.degrees(d))
+    rp = m * z / 2.0
+    Re = rp / math.sin(d)
+    if b > Re / 2.5:
+        raise ValueError("face width %.2f is more than cone distance / 2.5 (%.2f): the "
+                         "inner teeth would be too small to mesh" % (b, Re / 2.5))
+    h = Re * math.cos(d)
+    zB = Re / math.cos(d)
+    cd, sd = math.cos(d), math.sin(d)
+    prof = _gear_profile(z / cd, m, float(_pa), float(_backlash), _count=1)
+    sec = []
+    for k in range(z):
+        for x, y in prof:
+            rho, psi = math.hypot(x, y), math.atan2(y, x)
+            th = psi / cd + 2 * math.pi * k / z
+            qz = zB - rho * sd
+            f = h / qz
+            sec.append((rho * cd * math.cos(th) * f, rho * cd * math.sin(th) * f))
+    Ri = Re - b
+    g_ = _np.array([sd, cd])
+    t_ = _np.array([cd, -sd])
+    Broot, B1 = Re * g_ - 1.25 * m * t_, Re * g_ + 2.0 * m * t_
+    F1, Froot = (Ri / Re) * B1, Ri * g_ - 1.25 * m * (Ri / Re) * t_
+    poly = [(0.0, Froot[1]), tuple(Froot), tuple(F1), tuple(B1), tuple(Broot),
+            (0.0, Broot[1])]
+    blank = Solid.revolve(Face(Wire.make_polygon([Vector(r, 0, zz) for r, zz in poly],
+                                                 close=True)), 360, Axis.Z)
+    zs = [q[1] for q in poly]
+    k0, k1 = min(zs) / h * 0.97, max(zs) / h * 1.03
+    secs = [Wire.make_polygon([Vector(x * k, y * k, h * k) for x, y in sec], close=True)
+            for k in (k0, k1)]
+    g = Solid.make_loft(secs, ruled=True) & blank
+    if _bore and float(_bore) > 0:
+        if float(_bore) / 2.0 >= (Ri / Re) * (rp - 1.25 * m) - 0.5 * m:
+            raise ValueError("bore Ø %.2f does not fit inside the inner root circle"
+                             % float(_bore))
+        g = g - Pos(0, 0, h) * Cylinder(float(_bore) / 2.0, 4 * (zB - h) + 4 * b)
+    return _gear_place(g, z, m, b, _pa, _axis, _phase, _at, lift=h,
+                       bevel=True, cone=d)
+
+
+def _rack(_teeth, _module, _width, _height=5.0, _pa=20.0, _backlash=0.1, _at=None,
+          _helix=0.0):
     \"\"\"A straight rack: `_teeth` teeth along +X, pointing +Y, face width along
     Z centred on `_at` — the start of the rack ON THE PITCH LINE. A pinion with
     its axis on Z meshes on top of it with its centre m·z/2 above that line.
@@ -2991,9 +3122,10 @@ def _rack(_teeth, _module, _width, _height=5.0, _pa=20.0, _backlash=0.1, _at=Non
         raise ValueError("a rack needs at least one tooth")
     if m <= 0 or w <= 0 or H <= 0:
         raise ValueError("module, face width and height must be positive")
-    p_ = math.pi * m
-    ta = math.tan(math.radians(float(_pa)))
-    half = (p_ / 2.0 - float(_backlash)) / 2.0
+    hb, mt, pat, blt = _helix_of(m, _pa, _helix, _backlash)
+    p_ = math.pi * mt
+    ta = math.tan(math.radians(pat))
+    half = (p_ / 2.0 - blt) / 2.0
     if half - m * ta <= 0.02 * m:
         raise ValueError("backlash %.2f leaves no tooth tip at module %g"
                          % (float(_backlash), m))
@@ -3004,8 +3136,15 @@ def _rack(_teeth, _module, _width, _height=5.0, _pa=20.0, _backlash=0.1, _at=Non
         pts += [(c - half - 1.25 * m * ta, yr), (c - half + m * ta, yt),
                 (c + half - m * ta, yt), (c + half + 1.25 * m * ta, yr)]
     pts += [(n * p_, yr), (n * p_, yr - H)]
-    g = extrude(make_face(Polyline(*pts, close=True)), amount=w)
-    g = g.moved(Pos(0, 0, -w / 2.0))
+    if abs(hb) < 1e-12:
+        g = extrude(make_face(Polyline(*pts, close=True)), amount=w)
+        g = g.moved(Pos(0, 0, -w / 2.0))
+    else:
+        # a helical rack: tooth k at height s sits s·tan(beta) further along X
+        sh = w / 2.0 * math.tan(hb)
+        g = Solid.make_loft([Wire.make_polygon([Vector(x + sg * sh, y, sg * w / 2.0)
+                                                for x, y in pts], close=True)
+                             for sg in (-1.0, 1.0)], ruled=True)
     q = _pt(_at)
     o = _np.zeros(3) if q is None else _np.array([q.X, q.Y, q.Z], dtype=float)
     if q is not None:
@@ -3015,6 +3154,8 @@ def _rack(_teeth, _module, _width, _height=5.0, _pa=20.0, _backlash=0.1, _at=Non
                       "dir": [1.0, 0.0, 0.0], "normal": [0.0, 1.0, 0.0],
                       "axis": [0.0, 0.0, 1.0], "length": n * p_,
                       "loc": _loc_mat(g).tolist()}
+    if hb:
+        g._noodle_gear.update({"helix": float(hb), "mt": float(mt)})
     return g
 
 
@@ -4029,7 +4170,14 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         \"\"\"Which pairs of teeth can ever work together: a pinion with a pinion,
         a ring or a rack — never two rings, two racks, nor a ring and a rack.\"\"\"
         odd = [g for g in (ga, gb) if g.get("internal") or g.get("rack")]
-        return len(odd) < 2
+        return len(odd) < 2 and bool(ga.get("bevel")) == bool(gb.get("bevel"))
+
+    def rp_of(g):
+        \"\"\"Pitch radius: transverse module x z / 2 (a bevel's at its outer end).\"\"\"
+        return g.get("mt", g["m"]) * g["z"] / 2.0
+
+    def tanb(g):
+        return math.tan(g.get("helix", 0.0))
     cand = [(gears[a], gears[b]) for a in range(len(gears))
             for b in range(a + 1, len(gears))
             if gears[a][0] != gears[b][0]
@@ -4058,9 +4206,89 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         nr = PO[kr][0] @ _np.asarray(gr["normal"])
         return cp, n, xp, o, ar, dr, nr
 
+    def apex(k, g, PO):
+        c, n, _x = gstate(k, g, PO)
+        return c - n * rp_of(g) / math.tan(g["cone"])
+
+    def pitch_point(A, B, PO):
+        \"\"\"Where the pitch surfaces of a pair touch (world): the point whose
+        tooth phases decide the mesh.\"\"\"
+        (ka, ga), (kb, gb) = A, B
+        rk = rack_pair(A, B, PO)
+        if rk is not None:
+            cp, n, xp, o, ar, dr, nr = rack_geom(*rk, PO)
+            return cp - float(_np.dot(cp - o, nr)) * nr
+        ca, na, _xa = gstate(ka, ga, PO)
+        cb, nbx, _xb = gstate(kb, gb, PO)
+        if ga.get("bevel"):
+            e = nbx - float(_np.dot(na, nbx)) * na
+            e /= _np.linalg.norm(e)
+            d = ga["cone"]
+            Re = rp_of(ga) / math.sin(d)
+            return apex(ka, ga, PO) + Re * (math.cos(d) * na + math.sin(d) * e)
+        if ga.get("internal") or gb.get("internal"):
+            (cr, nr_), (cq, gq) = ((ca, na), (cb, gb)) if ga.get("internal") else ((cb, nbx), (ca, ga))
+            v = cq - cr
+            v = v - float(_np.dot(v, nr_)) * nr_
+            return cq + rp_of(gq) * v / _np.linalg.norm(v)
+        v = cb - ca
+        v = v - float(_np.dot(v, na)) * na
+        return ca + rp_of(ga) * v / _np.linalg.norm(v)
+
+    def phase(k, g, PO, P):
+        \"\"\"(u, w): the tooth phase at P in pitches (0 = a tooth centred on P;
+        it falls as the part moves forward) and the way its pitch surface runs
+        there when it does. A helix shifts the phase with the height along the
+        face; a bevel is read at its outer pitch circle.\"\"\"
+        c, n, x = gstate(k, g, PO)
+        v = P - c
+        if g.get("rack"):              # (c, n, x) = (tooth-0 centre, face axis, along)
+            return ((float(_np.dot(v, x)) - tanb(g) * float(_np.dot(v, n)))
+                    / (math.pi * g.get("mt", g["m"])), x)
+        sh = float(_np.dot(v, n))
+        r = v - sh * n
+        r /= _np.linalg.norm(r)
+        e1, e2 = basis(n)
+        u = (ang(r, e1, e2) - ang(x, e1, e2) - sh * tanb(g) / rp_of(g)) * g["z"] / (2 * math.pi)
+        return u, _np.cross(n, r)
+
+    def helix_check(A, B, PO, P):
+        \"\"\"Two helicals mesh only with matching helices - the phase must not
+        drift along the face. Raises, naming the angle that would fit.\"\"\"
+        (ka, ga), (kb, gb) = A, B
+        if not (ga.get("helix") or gb.get("helix")):
+            return
+        _ua, wa = phase(ka, ga, PO, P)
+        _ub, wb = phase(kb, gb, PO, P)
+        sig = -1.0 if float(_np.dot(wa, wb)) > 0 else 1.0
+        fa, fb = gstate(ka, ga, PO)[1], gstate(kb, gb, PO)[1]
+        ref = fb if ga.get("rack") else fa
+        ka_ = tanb(ga) * float(_np.dot(fa, ref))
+        kb_ = tanb(gb) * float(_np.dot(fb, ref))
+        if abs(ka_ + sig * kb_) > 1e-6:
+            want = -ka_ / (sig * float(_np.dot(fb, ref)))
+            raise ValueError("%s and %s sit in mesh but their helices do not match "
+                             "(%+.2f° and %+.2f°): set %s's helix to %+.2f°"
+                             % (J[ka]["name"], J[kb]["name"],
+                                math.degrees(ga.get("helix", 0.0)),
+                                math.degrees(gb.get("helix", 0.0)),
+                                J[kb]["name"], math.degrees(math.atan(want))))
+
     def live_pairs(PO):
         out = []
         for (ka, ga), (kb, gb) in cand:
+            tol = max(0.05, 0.02 * ga["m"])
+            if ga.get("bevel"):
+                if _np.linalg.norm(apex(ka, ga, PO) - apex(kb, gb, PO)) > tol:
+                    continue
+                na, nbx = gstate(ka, ga, PO)[1], gstate(kb, gb, PO)[1]
+                th = math.acos(max(-1.0, min(1.0, float(_np.dot(na, nbx)))))
+                if abs(th - ga["cone"] - gb["cone"]) > 1e-3:
+                    continue
+                if abs(rp_of(ga) / math.sin(ga["cone"]) - rp_of(gb) / math.sin(gb["cone"])) > tol:
+                    continue
+                out.append(((ka, ga), (kb, gb), 1.0))
+                continue
             rp_ = rack_pair((ka, ga), (kb, gb), PO)
             if rp_ is not None:
                 (kp, gp), (kr, gr) = rp_
@@ -4068,16 +4296,17 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 if _np.linalg.norm(_np.cross(n, ar)) > 1e-3:
                     continue
                 v = cp - o
-                if abs(float(_np.dot(v, nr)) - gp["m"] * gp["z"] / 2.0) > max(0.05, 0.02 * gp["m"]):
+                if abs(float(_np.dot(v, nr)) - rp_of(gp)) > tol:
                     continue                    # not on the pitch line (or behind it)
                 x = float(_np.dot(v, dr))
-                pit = math.pi * gr["m"]
+                pit = math.pi * gr.get("mt", gr["m"])
                 if x < -pit / 2.0 or x > gr["length"] - pit / 2.0:
                     continue                    # off the end of the rack
                 along = float(_np.dot(v, ar))
                 lo = max(-gr["width"] / 2, along - gp["width"] / 2)
                 hi = min(gr["width"] / 2, along + gp["width"] / 2)
                 if hi - lo > 1e-6:
+                    helix_check((ka, ga), (kb, gb), PO, pitch_point((ka, ga), (kb, gb), PO))
                     out.append(((ka, ga), (kb, gb), min(1.0, (hi - lo) / min(gr["width"], gp["width"]))))
                 continue
             ca, na, _xa = gstate(ka, ga, PO)
@@ -4090,70 +4319,43 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
             if ga.get("internal") or gb.get("internal"):
                 if ga["z"] == gb["z"]:
                     continue
-                dist = ga["m"] * abs(ga["z"] - gb["z"]) / 2.0   # the pinion runs INSIDE
+                dist = abs(rp_of(ga) - rp_of(gb))   # the pinion runs INSIDE
             else:
-                dist = ga["m"] * (ga["z"] + gb["z"]) / 2.0
-            if abs(_np.linalg.norm(perp) - dist) > max(0.05, 0.02 * ga["m"]):
+                dist = rp_of(ga) + rp_of(gb)
+            if abs(_np.linalg.norm(perp) - dist) > tol:
                 continue
             lo = max(-ga["width"] / 2, along - gb["width"] / 2)
             hi = min(ga["width"] / 2, along + gb["width"] / 2)
             if hi - lo > 1e-6:
+                helix_check((ka, ga), (kb, gb), PO, pitch_point((ka, ga), (kb, gb), PO))
                 full = min(ga["width"], gb["width"])
                 out.append(((ka, ga), (kb, gb), min(1.0, (hi - lo) / full)))
         return out
 
     def gear_delta(src, dst, TH, S):
-        \"\"\"How much body dst must turn (rad, its own joint angle) so that its
-        gear meshes with src's gear in the CURRENT poses, as (delta, pitch).
-        On the line of centres a tooth of one faces a space of the other; the
-        angles are measured on the actual tooth directions, so it holds for a
-        gear on a moving body too (a planet).\"\"\"
+        \"\"\"How much body dst must move - rad of its joint angle, or mm along a
+        rack - so that its teeth mesh with src's in the CURRENT poses, as
+        (delta, pitch). At the pitch point a tooth of one faces a space of the
+        other: u_src + sig*u_dst = 1/2 (mod 1), sig set by whether the two
+        pitch surfaces run the same way there. One rule for every pair -
+        spur, ring, rack, helical, bevel - on the actual tooth directions, so
+        it holds for a gear on a moving body too (a planet).\"\"\"
         (ks, gs), (kd, gd) = src, dst
         PO = poses(TH, S)
-        rp_ = rack_pair(src, dst, PO)
-        if rp_ is not None:
-            # phases AT THE PITCH POINT, in fractions of a pitch: the pinion's
-            # (0 = a tooth centred there, counted the way it turns), the rack's
-            # (0 = tooth 0's centre, counted along the rack). Interleaved teeth
-            # = u_r ± u_p = 1/2, the sign set by which way the pinion's pitch
-            # surface runs along the rack (sg_r).
-            (kp, gp), (kr, gr) = rp_
-            cp, n, xp, o, _ar, dr, nr = rack_geom(*rp_, PO)
-            e1, e2 = basis(n)
-            zp, mp = gp["z"], gr["m"]
-            u_p = (ang(-nr, e1, e2) - ang(xp, e1, e2)) * zp / (2 * math.pi)
-            P = cp - float(_np.dot(cp - o, nr)) * nr
-            u_r = float(_np.dot(P - o, dr)) / (math.pi * mp)
-            sg_r = 1.0 if float(_np.dot(_np.cross(n, nr), dr)) > 0 else -1.0
-            if kd == kr and gd is gr:
-                # the rack moves: +D mm along dr lowers u_r by D/(pi m)
-                err = u_r - (0.5 - sg_r * u_p)
-                err -= round(err)
-                return err * math.pi * mp, math.pi * mp
-            # the pinion turns: +delta about n lowers u_p by delta z/(2 pi)
-            err = u_p - sg_r * (0.5 - u_r)
-            err -= round(err)
-            Rp = PO[PAR[kd]][0] if PAR[kd] >= 0 else _np.eye(3)
-            sg = 1.0 if _np.dot(Rp @ N[kd], n) > 0 else -1.0
-            return err * 2 * math.pi / zp * sg, 2 * math.pi / zp
-        cs, ns, xs = gstate(ks, gs, PO)
-        cd, _nd, xd = gstate(kd, gd, PO)
-        e1, e2 = basis(ns)
-        v = cd - cs
-        perp = v - _np.dot(v, ns) * ns
-        phi = ang(perp, e1, e2)
-        ps, pd = ang(xs, e1, e2), ang(xd, e1, e2)
-        if gd.get("internal"):        # pinion -> its ring: same sense, pitch point beyond the pinion
-            tgt = phi + math.pi - (gs["z"] / gd["z"]) * (phi + math.pi - ps) - math.pi / gd["z"]
-        elif gs.get("internal"):      # ring -> a pinion inside it
-            tgt = phi - (gs["z"] / gd["z"]) * (phi - ps) - math.pi / gd["z"]
-        else:
-            tgt = phi + math.pi + math.pi / gd["z"] - (gs["z"] / gd["z"]) * (ps - phi)
+        P = pitch_point(src, dst, PO)
+        us, ws = phase(ks, gs, PO, P)
+        ud, wd = phase(kd, gd, PO, P)
+        sig = -1.0 if float(_np.dot(ws, wd)) > 0 else 1.0
+        E = us + sig * ud - 0.5
+        E -= round(E)
+        if gd.get("rack"):
+            pit = math.pi * gd.get("mt", gd["m"])
+            return sig * E * pit, pit
+        n = gstate(kd, gd, PO)[1]
         Rp = PO[PAR[kd]][0] if PAR[kd] >= 0 else _np.eye(3)
-        sg = 1.0 if _np.dot(Rp @ N[kd], ns) > 0 else -1.0
+        sg = 1.0 if _np.dot(Rp @ N[kd], n) > 0 else -1.0
         pitch = 2 * math.pi / gd["z"]
-        d = (tgt - pd) * sg
-        return d - round(d / pitch) * pitch, pitch
+        return sig * sg * E * pitch, pitch
 
     TH = [0.0] * nb
     S = [0.0] * nb
@@ -4206,7 +4408,7 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                             continue
                         if key in new and abs(d) > 1e-6 and not first:
                             events.append((tau, J[i]["name"], J[j]["name"],
-                                           math.degrees(d / (src[1]["m"] * src[1]["z"] / 2.0))))
+                                           math.degrees(d / rp_of(src[1]))))
                             if str(_engage) == "clash":
                                 engaging[key] = -d
                         if key in engaging:
@@ -4224,7 +4426,7 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                         # a disagreement is measured AT THE TEETH: a micron on the
                         # pitch circle, not 1e-6 rad — planets placed by rounded
                         # coordinates are off by that much and are not a locked train
-                        if key not in engaging and abs(d) * dst[1]["m"] * dst[1]["z"] / 2.0 > MESH_TOL:
+                        if key not in engaging and abs(d) * rp_of(dst[1]) > MESH_TOL:
                             conflicts.setdefault((J[i]["name"], J[j]["name"]), tau)
                         continue
                     if key in new and abs(d) > 1e-6 and not first:
@@ -4788,7 +4990,12 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 gp_, gr_ = (gb, ga) if ga.get("rack") else (ga, gb)
                 lines.append("  %s (%dt) – %s (rack)  %.3f mm per turn%s"
                              % (nm(ka if gp_ is ga else kb), gp_["z"],
-                                nm(kb if gp_ is ga else ka), math.pi * gp_["m"] * gp_["z"], tail))
+                                nm(kb if gp_ is ga else ka), 2 * math.pi * rp_of(gp_), tail))
+                continue
+            if ga.get("bevel"):
+                lines.append("  %s (%dt) – %s (%dt) bevel, shafts at %.1f°  ratio %.4f%s"
+                             % (nm(ka), ga["z"], nm(kb), gb["z"],
+                                math.degrees(ga["cone"] + gb["cone"]), ga["z"] / gb["z"], tail))
                 continue
             sgn = 1.0 if (ga.get("internal") or gb.get("internal")) else -1.0
             lines.append("  %s (%dt%s) – %s (%dt%s)  ratio %+.4f%s"

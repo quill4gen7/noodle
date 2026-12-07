@@ -845,3 +845,130 @@ def test_a_planetary_set_has_the_textbook_ratio():
         c = tr["turn"][tr["names"].index("carrier")][i]
         assert tr["turn"][k][i] - tr["turn"][k][0] == pytest.approx(c * (1 + zr / zs), abs=1e-6)
     assert "ring" in solve([ringj, carrier, planet, sun])["report"]
+
+
+# --- helical and bevel gears -------------------------------------------------
+def helical(z, beta_deg, m=2.0, width=8.0, center=(0, 0, 0), axis=(0, 0, 1),
+            xref=(1, 0, 0), internal=False):
+    g = gear(z, m, width, center, axis, xref)
+    b = math.radians(beta_deg)
+    g._noodle_gear.update({"helix": b, "mt": m / math.cos(b)})
+    if internal:
+        g._noodle_gear["internal"] = True
+    return g
+
+
+def _helical_pair(ba, bb, m=2.0, za=20, zb=30, dist=None):
+    mt = m / math.cos(math.radians(abs(ba)))
+    a = mt * (za + zb) / 2 if dist is None else dist
+    return [joint([helical(za, ba, m)], "A", _turn=turns("0:0, 1:360")),
+            joint([helical(zb, bb, m, center=(a, 0, 0))], "B")], a
+
+
+def test_opposite_helices_mesh_at_the_transverse_centre_distance():
+    js, _a = _helical_pair(20.0, -20.0)
+    out = solve(js)
+    tr = out["trace"]
+    assert at(tr, "B", 1.0) - at(tr, "B", 0.0) == pytest.approx(-240.0, abs=1e-6)
+    assert "ratio -0.6667" in out["report"] and not tr["conflicts"]
+    # at the SPUR centre distance m·(z1+z2)/2 they are not in mesh at all
+    js, _a = _helical_pair(20.0, -20.0, dist=2.0 * 25)
+    assert "no gear pairs" in solve(js)["report"]
+
+
+def test_helical_teeth_interleave_on_every_plane_along_the_face():
+    """Phase measured physically at three heights: the helix shifts each
+    gear's tooth by s·tan(beta)/r, and with opposite hands the shifts keep a
+    tooth facing a space on every plane, not just the middle one."""
+    b = math.radians(20.0)
+    js, a = _helical_pair(20.0, -20.0)
+    tr = solve(js)["trace"]
+    rpa, rpb = a * 20 / 50, a * 30 / 50
+    for i in (0, 9, 31, 60):
+        tha = math.radians(tr["turn"][0][i])
+        thb = math.radians(tr["turn"][1][i])
+        for s in (-3.0, 0.0, 3.0):
+            ua = (0.0 - tha - s * math.tan(b) / rpa) * 20 / (2 * math.pi)
+            ub = (math.pi - thb - s * math.tan(-b) / rpb) * 30 / (2 * math.pi)
+            r = (ua + ub - 0.5) % 1.0
+            assert min(r, 1 - r) == pytest.approx(0.0, abs=1e-6), (i, s)
+
+
+def test_a_same_hand_pair_is_refused_naming_the_angle_that_fits():
+    js, _a = _helical_pair(20.0, 20.0)
+    with pytest.raises(ValueError, match=r"helices do not match.*helix to -20\.00°"):
+        solve(js)
+
+
+def test_a_helical_pinion_in_a_helical_ring_takes_the_same_hand():
+    zr, zp, m, b = 48, 16, 1.5, 15.0
+    mt = m / math.cos(math.radians(b))
+    def run(bp):
+        ringj = joint([helical(zr, b, m, internal=True)], "ring", _kind="revolute",
+                      _turn=turns("0:0, 1:60"))
+        pin = joint([helical(zp, bp, m, center=(mt * (zr - zp) / 2, 0, 0))], "pinion",
+                    _kind="revolute")
+        return solve([ringj, pin])["trace"]
+    tr = run(b)
+    assert at(tr, "pinion", 1.0) - at(tr, "pinion", 0.0) == pytest.approx(60 * zr / zp, abs=1e-6)
+    with pytest.raises(ValueError, match="helix to \\+15.00°"):
+        run(-b)
+
+
+def test_a_helical_rack_slides_by_the_transverse_pitch_circle():
+    zp, m, b = 16, 2.0, 25.0
+    mt = m / math.cos(math.radians(b))
+    rk = rack(30, m)
+    rk._noodle_gear.update({"helix": math.radians(b), "mt": mt,
+                            "center": [math.pi * mt / 2, 0, 0], "length": 30 * math.pi * mt})
+    pin = joint([helical(zp, b, m, center=(60, mt * zp / 2, 0))], "pinion",
+                _kind="revolute", _turn=turns("0:0, 1:90"))
+    tr = solve([pin, joint([rk], "rack", _kind="prismatic")])["trace"]
+    s = tr["slide"][1]
+    assert s[-1] - s[0] == pytest.approx(mt * zp / 2 * math.radians(90), abs=1e-9)
+    assert not tr["conflicts"]
+
+
+def bevel(z, zm, m=2.0, axis=(0, 0, 1), xref=(1, 0, 0), apex=(0, 0, 0), shaft=90.0):
+    S = math.radians(shaft)
+    d = math.atan2(math.sin(S), zm / z + math.cos(S))
+    h = m * z / 2 / math.tan(d)
+    c = [apex[i] + h * axis[i] for i in range(3)]
+    g = gear(z, m, 6.0, c, axis, xref)
+    g._noodle_gear.update({"bevel": True, "cone": d})
+    return g
+
+
+def test_a_bevel_pair_turns_the_corner_at_the_tooth_ratio():
+    """Apex shared, axes z and x: at the pitch point (x>0, z>0) A's surface
+    runs +y when it turns +z, B's runs −y when it turns +x — so B turns the
+    other way, at 15/30."""
+    js = [joint([bevel(15, 30)], "A", _turn=turns("0:0, 1:360")),
+          joint([bevel(30, 15, axis=(1, 0, 0), xref=(0, 1, 0))], "B")]
+    out = solve(js)
+    tr = out["trace"]
+    assert at(tr, "B", 1.0) - at(tr, "B", 0.0) == pytest.approx(-180.0, abs=1e-6)
+    assert "bevel, shafts at 90.0°" in out["report"] and not tr["conflicts"]
+    for i in (0, 13, 40, 60):                     # tooth faces space at the pitch point
+        tha, thb = (math.radians(tr["turn"][k][i]) for k in (0, 1))
+        ua = (0.0 - tha) * 15 / (2 * math.pi)
+        ub = (math.pi / 2 - thb) * 30 / (2 * math.pi)
+        r = (ua + ub - 0.5) % 1.0
+        assert min(r, 1 - r) == pytest.approx(0.0, abs=1e-6), i
+
+
+def test_bevels_mesh_only_on_a_shared_apex_and_the_right_shaft_angle():
+    off = [joint([bevel(20, 20)], "A", _turn=turns("0:0, 1:90")),
+           joint([bevel(20, 20, axis=(1, 0, 0), xref=(0, 1, 0), apex=(0, 0, 1))], "B")]
+    assert "no gear pairs" in solve(off)["report"]
+    skew = [joint([bevel(20, 20)], "A", _turn=turns("0:0, 1:90")),
+            joint([bevel(20, 20, axis=(math.sin(1.2), 0, math.cos(1.2)),
+                         xref=(0, 1, 0))], "B")]
+    assert "no gear pairs" in solve(skew)["report"]
+    # 60° shafts: the pitch angles add up to it, and the pair is found
+    S = math.radians(60)
+    js = [joint([bevel(18, 24, shaft=60)], "A", _turn=turns("0:0, 1:120")),
+          joint([bevel(24, 18, shaft=60, axis=(math.sin(S), 0, math.cos(S)),
+                       xref=(0, 1, 0))], "B")]
+    tr = solve(js)["trace"]
+    assert abs(at(tr, "B", 1.0) - at(tr, "B", 0.0)) == pytest.approx(90.0, abs=1e-6)

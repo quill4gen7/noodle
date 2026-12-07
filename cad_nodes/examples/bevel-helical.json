@@ -1,0 +1,264 @@
+{
+ "name": "bevel-helical",
+ "nodes": [
+  {
+   "id": "t",
+   "type": "NumberSlider",
+   "params": {
+    "value": 0.3,
+    "_ui": {
+     "value": {
+      "min": 0,
+      "max": 1,
+      "step": 0.005
+     }
+    }
+   },
+   "title": "Tempo"
+  },
+  {
+   "id": "o",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "title": "Motore"
+  },
+  {
+   "id": "pin",
+   "type": "SpurGear",
+   "params": {
+    "teeth": 14,
+    "module": 1.5,
+    "width": 8.0,
+    "bore": 3.0,
+    "axis": "z",
+    "backlash": 0.1,
+    "helix": 20.0
+   },
+   "title": "Pignone 14 elica dx"
+  },
+  {
+   "id": "p_sh",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 33.5216,
+    "y": 0,
+    "z": 0
+   },
+   "title": "Albero intermedio"
+  },
+  {
+   "id": "whl",
+   "type": "SpurGear",
+   "params": {
+    "teeth": 28,
+    "module": 1.5,
+    "width": 8.0,
+    "bore": 4.0,
+    "axis": "z",
+    "backlash": 0.1,
+    "helix": -20.0
+   },
+   "title": "Ruota 28 elica sx"
+  },
+  {
+   "id": "p_apex",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 33.5216,
+    "y": 0,
+    "z": 26
+   },
+   "title": "Apice dei conici"
+  },
+  {
+   "id": "bvA",
+   "type": "BevelGear",
+   "params": {
+    "teeth": 16,
+    "mate_teeth": 24,
+    "module": 1.5,
+    "width": 6.0,
+    "shaft_angle": 90.0,
+    "bore": 4.0,
+    "axis": "-z",
+    "backlash": 0.1
+   },
+   "title": "Conico 16"
+  },
+  {
+   "id": "bvB",
+   "type": "BevelGear",
+   "params": {
+    "teeth": 24,
+    "mate_teeth": 16,
+    "module": 1.5,
+    "width": 6.0,
+    "shaft_angle": 90.0,
+    "bore": 4.0,
+    "axis": "x",
+    "backlash": 0.1
+   },
+   "title": "Conico 24"
+  },
+  {
+   "id": "drive",
+   "type": "KeyframeMotion",
+   "params": {
+    "keys": "0:0, 4:720",
+    "interp": "smooth"
+   },
+   "title": "Due giri del motore"
+  },
+  {
+   "id": "j_pin",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute"
+   },
+   "title": "Motore"
+  },
+  {
+   "id": "j_sh",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute"
+   },
+   "title": "Albero intermedio"
+  },
+  {
+   "id": "j_out",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute"
+   },
+   "title": "Uscita a 90°"
+  },
+  {
+   "id": "mech",
+   "type": "Mechanism",
+   "params": {
+    "t": 0.3,
+    "check": 120
+   },
+   "title": "Rinvio angolare"
+  },
+  {
+   "id": "rep",
+   "type": "Display",
+   "params": {},
+   "title": "Report"
+  },
+  {
+   "id": "note",
+   "type": "Note",
+   "params": {
+    "text": "Rinvio angolare: elicoidali + conici (PLAN_MECHANISM.md, punto 7e)\n\nIl pignone da 14 (elica destra 20°) muove la ruota da 28 (elica SINISTRA 20°: due elicoidali esterni hanno eliche uguali e opposte). Il modulo è quello NORMALE, quindi l'interasse è m·(14+28)/(2·cos 20°) = 33,52 mm, non 31,5.\n\nSullo stesso albero c'è un conico da 16 che gira l'uscita di 90° su un conico da 24. I due conici hanno lo stesso `at`, che è l'APICE (il punto dove gli assi si incrociano); i denti stanno lungo `axis` (-z e x).\n\nIl Mechanism trova le coppie e la fase dei denti da solo; il report dà i rapporti (1/2 e 2/3: l'uscita fa 1/3 dei giri del motore) e il gioco minimo tra i denti. Prova a mettere +20 sulla ruota da 28: il Mechanism si rifiuta e dice quale elica serve."
+   },
+   "title": "Leggimi"
+  }
+ ],
+ "connections": [
+  {
+   "id": "l1",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "pin",
+   "to_socket": "at"
+  },
+  {
+   "id": "l2",
+   "from_node": "p_sh",
+   "from_socket": "point",
+   "to_node": "whl",
+   "to_socket": "at"
+  },
+  {
+   "id": "l3",
+   "from_node": "p_apex",
+   "from_socket": "point",
+   "to_node": "bvA",
+   "to_socket": "at"
+  },
+  {
+   "id": "l4",
+   "from_node": "p_apex",
+   "from_socket": "point",
+   "to_node": "bvB",
+   "to_socket": "at"
+  },
+  {
+   "id": "l5",
+   "from_node": "pin",
+   "from_socket": "result",
+   "to_node": "j_pin",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l6",
+   "from_node": "drive",
+   "from_socket": "motion",
+   "to_node": "j_pin",
+   "to_socket": "turn"
+  },
+  {
+   "id": "l7",
+   "from_node": "whl",
+   "from_socket": "result",
+   "to_node": "j_sh",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l8",
+   "from_node": "bvA",
+   "from_socket": "result",
+   "to_node": "j_sh",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l9",
+   "from_node": "bvB",
+   "from_socket": "result",
+   "to_node": "j_out",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l10",
+   "from_node": "j_pin",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l11",
+   "from_node": "j_sh",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l12",
+   "from_node": "j_out",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l13",
+   "from_node": "t",
+   "from_socket": "result",
+   "to_node": "mech",
+   "to_socket": "t"
+  },
+  {
+   "id": "l14",
+   "from_node": "mech",
+   "from_socket": "report",
+   "to_node": "rep",
+   "to_socket": "value"
+  }
+ ]
+}

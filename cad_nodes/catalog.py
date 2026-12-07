@@ -2292,14 +2292,17 @@ register(NodeDef("SpurGear", "mechanism", "Spur Gear",
                soft_max=50),
             _f("bore", 6.0, 0.0, 200.0, step=0.5, label="bore Ø (mm)",
                soft_max=50),
-            _choice("axis", "z", ["x", "y", "z"], label="axis"),
+            _choice("axis", "z", ["x", "y", "z", "-x", "-y", "-z"], label="axis"),
             _f("pressure_angle", 20.0, 14.5, 30.0, step=0.5,
                label="pressure angle (°)"),
             _f("backlash", 0.1, 0.0, 1.0, step=0.01, label="backlash (mm)"),
-            _f("phase", 0.0, -180.0, 180.0, step=0.5, label="phase (°)")],
+            _f("phase", 0.0, -180.0, 180.0, step=0.5, label="phase (°)"),
+            _f("helix", 0.0, -45.0, 45.0, step=0.5,
+               label="helix angle (°, + right hand)")],
     outputs=_geo(),
     code_template={"algebra": "_spur_gear({teeth}, {module}, {width}, {bore}, "
-                              "{axis}, {pressure_angle}, {backlash}, {phase}, {at})"},
+                              "{axis}, {pressure_angle}, {backlash}, {phase}, {at}, "
+                              "{helix})"},
     description="A real involute spur gear, centred on `at` with its face width "
                 "centred there too, turning about `axis`. Two gears mesh when their "
                 "axes are parallel, their centres are m·(z1+z2)/2 apart and their "
@@ -2311,7 +2314,11 @@ register(NodeDef("SpurGear", "mechanism", "Spur Gear",
                 "fit that binds. The gear carries its tooth data on the shape, and "
                 "Move / Rotate keep it — a Union does NOT (the result is a new shape): "
                 "to put two gears on one shaft, wire them both into the same Joint "
-                "instead of fusing them."))
+                "instead of fusing them. HELICAL: a non-zero `helix` twists the teeth "
+                "(+ = right hand); `module` is then the NORMAL module and the pitch Ø "
+                "grows to m·z/cos(helix). Two helicals on parallel axes mesh with "
+                "equal and OPPOSITE helices (a ring and its pinion: the same one); "
+                "a Mechanism refuses a mismatched pair and names the angle that fits."))
 
 register(NodeDef("RingGear", "mechanism", "Ring Gear",
     aliases=["corona", "corona dentata", "ingranaggio interno", "internal gear",
@@ -2324,14 +2331,17 @@ register(NodeDef("RingGear", "mechanism", "Ring Gear",
                soft_max=50),
             _f("rim", 3.0, 0.4, 100.0, step=0.5, label="rim outside the roots (mm)",
                soft_max=20),
-            _choice("axis", "z", ["x", "y", "z"], label="axis"),
+            _choice("axis", "z", ["x", "y", "z", "-x", "-y", "-z"], label="axis"),
             _f("pressure_angle", 20.0, 14.5, 30.0, step=0.5,
                label="pressure angle (°)"),
             _f("backlash", 0.1, 0.0, 1.0, step=0.01, label="backlash (mm)"),
-            _f("phase", 0.0, -180.0, 180.0, step=0.5, label="phase (°)")],
+            _f("phase", 0.0, -180.0, 180.0, step=0.5, label="phase (°)"),
+            _f("helix", 0.0, -45.0, 45.0, step=0.5,
+               label="helix angle (°, + right hand)")],
     outputs=_geo(),
     code_template={"algebra": "_ring_gear({teeth}, {module}, {width}, {rim}, "
-                              "{axis}, {pressure_angle}, {backlash}, {phase}, {at})"},
+                              "{axis}, {pressure_angle}, {backlash}, {phase}, {at}, "
+                              "{helix})"},
     description="An INTERNAL involute gear — a ring with its teeth pointing "
                 "inward, the outer member of a planetary set. A Spur Gear meshes "
                 "INSIDE it when their axes are parallel and the centres are "
@@ -2339,7 +2349,8 @@ register(NodeDef("RingGear", "mechanism", "Ring Gear",
                 "Put a sun in the middle and planets between (sun + 2·planet = ring "
                 "teeth) and a Mechanism solves the set. Keep ring − pinion ≥ 10 teeth, "
                 "or the tips foul — the contact check will show where. Inner (tip) "
-                "Ø = m·(teeth − 2); outer Ø = m·(teeth + 2.5) + 2·rim."))
+                "Ø = m·(teeth − 2); outer Ø = m·(teeth + 2.5) + 2·rim. A helical ring "
+                "takes the SAME helix as the pinions inside it."))
 
 register(NodeDef("Rack", "mechanism", "Rack",
     aliases=["cremagliera", "rack and pinion", "pignone e cremagliera",
@@ -2354,10 +2365,12 @@ register(NodeDef("Rack", "mechanism", "Rack",
                soft_max=50),
             _f("pressure_angle", 20.0, 14.5, 30.0, step=0.5,
                label="pressure angle (°)"),
-            _f("backlash", 0.1, 0.0, 1.0, step=0.01, label="backlash (mm)")],
+            _f("backlash", 0.1, 0.0, 1.0, step=0.01, label="backlash (mm)"),
+            _f("helix", 0.0, -45.0, 45.0, step=0.5,
+               label="helix angle (°, + right hand)")],
     outputs=_geo(),
     code_template={"algebra": "_rack({teeth}, {module}, {width}, {height}, "
-                              "{pressure_angle}, {backlash}, {at})"},
+                              "{pressure_angle}, {backlash}, {at}, {helix})"},
     description="A straight rack: `teeth` teeth along +X pointing +Y, face width "
                 "on Z centred on `at`, which is where the rack STARTS on its pitch "
                 "line (length = π·module·teeth). A Spur Gear on Z with its centre "
@@ -2365,7 +2378,44 @@ register(NodeDef("Rack", "mechanism", "Rack",
                 "Joint along X and turning the pinion slides it π·m·z mm per turn "
                 "(or slide it and the pinion turns); on a fixed Joint it is a track "
                 "that a pinion on a sliding carriage rolls along. Move / Rotate keep "
-                "the tooth data, as on a spur gear."))
+                "the tooth data, as on a spur gear. A helical rack (`helix` ≠ 0) leans "
+                "each tooth by that angle across the face; its pitch is π·m/cos(helix). "
+                "The Mechanism tells you which helix the pinion needs."))
+
+register(NodeDef("BevelGear", "mechanism", "Bevel Gear",
+    aliases=["conico", "ingranaggio conico", "coppia conica", "bevel",
+             "angle gear", "rinvio angolare", "miter gear", "differenziale"],
+    inputs=[Socket("at", WIRE_VECTOR, required=False)]
+           + _pin("teeth", "mate_teeth", "module", "width"),
+    params=[_i("teeth", 20, 6, 200, label="teeth", soft_max=80),
+            _i("mate_teeth", 20, 6, 200, label="teeth of the mate", soft_max=80),
+            _f("module", 2.0, 0.2, 20.0, step=0.1, label="module at the outer end (mm)"),
+            _f("width", 6.0, 0.5, 200.0, step=0.5, label="face width along the cone (mm)",
+               soft_max=40),
+            _f("shaft_angle", 90.0, 10.0, 170.0, step=0.5, label="shaft angle (°)"),
+            _f("bore", 6.0, 0.0, 200.0, step=0.5, label="bore Ø (mm)", soft_max=50),
+            _choice("axis", "z", ["x", "y", "z", "-x", "-y", "-z"],
+                    label="axis (apex → teeth)"),
+            _f("pressure_angle", 20.0, 14.5, 30.0, step=0.5,
+               label="pressure angle (°)"),
+            _f("backlash", 0.1, 0.0, 1.0, step=0.01, label="backlash (mm)"),
+            _f("phase", 0.0, -180.0, 180.0, step=0.5, label="phase (°)")],
+    outputs=_geo(),
+    code_template={"algebra": "_bevel_gear({teeth}, {mate_teeth}, {module}, {width}, "
+                              "{shaft_angle}, {bore}, {axis}, {pressure_angle}, "
+                              "{backlash}, {phase}, {at})"},
+    description="A straight bevel gear: it turns the motion through an angle (90° "
+                "by default). `at` is the APEX — the point where the two shafts "
+                "cross — and the teeth sit along `axis` from it. Make the pair with "
+                "two Bevel Gears on the SAME `at`, teeth and mate_teeth swapped and "
+                "the same shaft angle, their axes that far apart (z and x for 90°): a "
+                "Mechanism finds the pair by itself, ratio mate/teeth, teeth "
+                "interleaved. Equal teeth at 90° = a mitre pair. `module` and the "
+                "pitch Ø = module × teeth are at the OUTER (large) end; `width` runs "
+                "along the cone toward the apex, at most a third of the cone distance "
+                "is the rule. Tooth form: Tredgold's approximation (the involute of "
+                "the virtual spur gear on the back cone), the usual one for straight "
+                "bevels; the flanks run straight to the apex."))
 
 register(NodeDef("KeyframeMotion", "mechanism", "Keyframes",
     aliases=["keyframe", "keyframes", "chiavi", "profilo di moto", "cam profile",
