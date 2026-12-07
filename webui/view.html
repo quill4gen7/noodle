@@ -425,7 +425,6 @@
       <button class="btn" id="m-ref">⧉ Copia il nome</button>
       <a class="btn" id="m-all" href="/views">◫ Tutte le preview</a>
       <button class="btn" id="m-share">↗ Condividi / copia link</button>
-      <button class="btn" id="m-ortho">▦ Prospettiva / ortografica</button>
       <a class="btn" id="m-edit">✎ Apri nell'editor</a>
     </div>
   </header>
@@ -535,13 +534,13 @@
         <button class="btn" id="b-frame" title="Inquadra i pezzi visibili (F)"><span class="ic">▣</span>Inquadra</button>
         <button class="btn" id="b-tags" hidden title="Etichette dell'agente: mostra/nascondi"><span class="ic">◆</span>Tag</button>
         <button class="btn" id="b-measures" hidden title="Quote: mostra/nascondi"><span class="ic">↔</span>Quote</button>
-        <button class="btn desk-ortho" id="b-ortho" title="Prospettiva / ortografica (O)"><span class="ic">▦</span><span id="b-ortho-t">Persp</span></button>
       </div>
       <div id="list"></div>
       <div id="notes" hidden><div class="nh">✎ Note per l'agente</div><div id="nlist"></div></div>
       <div class="hint"><span class="keys">Clic sull'occhio o sul nome: mostra/nascondi · ◎ o doppio clic: solo lui ·
         clic su un pezzo nel 3D: lo seleziona, <kbd>H</kbd> lo nasconde, <kbd>Alt</kbd>+clic lo nasconde subito ·
-        <kbd>I</kbd> inverti · <kbd>A</kbd> tutti · <kbd>F</kbd> inquadra</span>
+        <kbd>I</kbd> inverti · <kbd>A</kbd> tutti · <kbd>F</kbd> inquadra ·
+        <kbd>V</kbd> vista · <kbd>P</kbd> piano · <kbd>0</kbd> <kbd>1</kbd> <kbd>3</kbd> <kbd>7</kbd> camere</span>
         <span class="touch-only">Tocca il nome o ● per mostrare/nascondere, ◎ per vedere solo quello.
         Tocca un pezzo nel 3D per selezionarlo · doppio tocco: inquadra</span></div>
     </aside>
@@ -558,6 +557,7 @@ import * as INK from '/static/view-ink.js';
 import * as BIMG from '/static/brush-img.js';
 import * as TOOLS from '/static/view-tools.js';
 import { initSection } from '/static/view-section.js';
+import { initVista } from '/static/view-vista.js';
 import { initGapChart, NARROW as GAP_NARROW } from '/static/view-gap.js';
 import * as LOOK from '/static/view-look.js';
 import { makePlate, plateSprites, installPlates, GHOST } from '/static/view-plates.js';
@@ -602,10 +602,12 @@ function apply() {
   $('stats').textContent = `${shown}/${allLeaves().length} pezzi visibili` + (sizeTxt ? ' · ' + sizeTxt : '');
   renderList();
   SECUI.sync();                    // ✂ the slider spans what is shown now
+  refloor();                       // 👁 the floor stands under what is shown now
   writeHash();
 }
 
-// URL hash: #hide=<keys>&t=<0..1>&play=1&mode=<loop|pingpong|once>. In `hide` a
+// URL hash: #hide=<keys>&t=<0..1>&play=1&mode=<loop|pingpong|once> (+ look, tags,
+// measures, cut…, and vista= from 👁 Vista, view-vista.js). In `hide` a
 // bare node id stands for all of its leaves. The timeline keys are written only
 // when this generation HAS a timeline, and `t` only while paused (a playing
 // clock would rewrite the URL sixty times a second).
@@ -630,6 +632,7 @@ function writeHash() {
   if (!tagsOn && agentTags.length) ps.push('tags=0');
   if (!measuresOn && measures.length) ps.push('measures=0');
   ps.push(...SECUI.hashParts());
+  ps.push(...VISTA.hashParts());                                        // 👁 Vista (view-vista.js)
   if (anims.length) {
     if (clock.playing) ps.push('play=1');
     else ps.push('t=' + (+clock.t.toFixed(3)));
@@ -905,6 +908,10 @@ function showAll() { hidden.clear(); apply(); }
 // is the union over the whole movement (sampled), so an opening lid never
 // swings out of the frame; the pose on screen is restored afterwards.
 function frameVisible() {
+  const box = motionBox();
+  if (!box.isEmpty()) viewer.frame(box);
+}
+function motionBox() {
   const box = new THREE.Box3();
   if (anims.length) {
     const keep = anims.map(a => a.t), keepT = clock.t;
@@ -912,8 +919,14 @@ function frameVisible() {
     clock.t = keepT; showMaster();
     anims.forEach((a, i) => poseTrack(a, keep[i]));
   } else box.copy(visibleBox());
-  if (!box.isEmpty()) viewer.frame(box);
+  return box;
 }
+// 👁 Vista's floor stands under the SAME box frameVisible frames: the visible
+// pieces over the whole movement. Measured here, when what is shown changes —
+// never per frame, so a playing timeline does not make the floor jitter.
+let floorBox = null;
+viewer.floorBoxOf = () => floorBox;
+function refloor() { floorBox = motionBox(); viewer.refloor(); }
 function visibleBox() {
   const box = new THREE.Box3(), v = new THREE.Vector3();
   viewer.previewGroup.updateMatrixWorld(true);
@@ -1106,11 +1119,14 @@ addEventListener('keydown', e => {
   else if (k === ' ' && anims.length) { e.preventDefault(); setPlaying(!clock.playing); }
   else if (k === 'escape') { closeMenu(); select(null); }
 });
-function toggleOrtho() { $('b-ortho-t').textContent = viewer.toggleProjection() === 'ortho' ? 'Ortho' : 'Persp'; }
+// Prospettiva / ortografica lives in 👁 Vista → Camera now (view-vista.js); O
+// and a note's saved camera still toggle it from here.
+function toggleOrtho() { viewer.toggleProjection(); VISTA.projectionChanged(); }
+const VISTA = initVista({ viewer, $, vp: $('vp'), isDrawing: () => drawing, frameBox: motionBox,
+  hashParam, changed: writeHash });
 $('b-all').onclick = showAll;
 $('b-inv').onclick = invert;
 $('b-frame').onclick = frameVisible;
-$('b-ortho').onclick = toggleOrtho;
 
 // ── the ⋯ menu (narrow screens) ──────────────────────────────────────────
 function closeMenu() { $('menu').classList.remove('open'); }
@@ -1118,7 +1134,6 @@ $('more').onclick = e => { e.stopPropagation(); $('menu').classList.toggle('open
 document.addEventListener('pointerdown', e => {
   if (!$('menu').contains(e.target) && e.target !== $('more')) closeMenu();
 });
-$('m-ortho').onclick = () => { toggleOrtho(); closeMenu(); };
 async function copyLink(btn, idle) {
   try { await navigator.clipboard.writeText(location.href); btn.textContent = '✓ Link copiato'; }
   catch { prompt('Link:', location.href); }
@@ -4991,6 +5006,7 @@ async function boot() {
   if (hashParam('measures') === '0') measuresOn = false;
   apply();
   initTimeline(view);
+  if (anims.length) refloor();     // the floor under the whole movement, now that it is known
   writeHash();
   if (hidden.size || anims.length) frameVisible();
   // open notes are shown; #note=aK (the link cad_notes hands the agent) goes to one

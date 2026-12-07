@@ -172,7 +172,9 @@ def test_every_movement_has_its_own_track():
     assert "poseTrack(a, clock.t)" in VIEW.split("function poseAll(")[1].split("\n}")[0]
     assert "hashParam('tt')" in VIEW and "'tt='" in VIEW
     # framing samples the whole movement, then puts EVERY track back where it was
-    frame = VIEW.split("function frameVisible(")[1].split("\n}")[0]
+    # (motionBox: the box frameVisible frames and 👁 Vista's floor stands under)
+    assert "const box = motionBox();" in VIEW.split("function frameVisible(")[1].split("\n}")[0]
+    frame = VIEW.split("function motionBox(")[1].split("\n}")[0]
     assert "poseTrack(a, keep[i])" in frame
 
 
