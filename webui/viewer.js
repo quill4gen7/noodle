@@ -43,7 +43,8 @@ function niceStep(x) {
 //   axes      the axes and the red origin dot
 //   headlight the key light follows the camera (no dark side)
 // VISTA_VIEW is /view's default; VISTA_THUMB what every snapshot() draws with.
-// The editor never calls setVista (yet — F3) and keeps its fixed grid at Z=0.
+// The editor calls setVista only once its user leaves the default look (F3);
+// until then, and after clearVista(), it keeps its fixed grid at Z=0.
 export const VISTA_VIEW = Object.freeze({ bg: 'dark', floor: 'grid', under: true, axes: false, headlight: false });
 export const VISTA_THUMB = Object.freeze({ bg: 'dark', floor: 'none', under: true, axes: false, headlight: false });
 export const VISTA_BG = ['dark', 'light', 'studio'];
@@ -789,6 +790,22 @@ export class CadViewer {
     for (const k of ['under', 'axes', 'headlight']) next[k] = !!next[k];
     this._applyVista(next);
     return { ...next };
+  }
+  // clearVista(): back to the editor's own look, as if setVista had never been
+  // called — the fixed grid at Z=0, axes, origin, dark background, the key light
+  // where the constructor put it. The editor's «Griglia a Z=0» lands here, and so
+  // does every /screenshot without `vista` (the shot page is warm and reused, so
+  // a shot must not inherit the previous shot's vista). It first applies a
+  // neutral vista so whatever a Vista turned on (floor, shadow map, headlight,
+  // and any later per-vista state) is undone by the same code that set it.
+  clearVista() {
+    if (!this._vista) return;
+    this._applyVista({ ...VISTA_VIEW, floor: 'none' });
+    this._vista = null;
+    this.grid.visible = true;
+    this.axes.visible = this._origin.visible = true;
+    this.scene.background = this._background0.clone();
+    this.invalidate();
   }
   _applyVista(v) {
     this._vista = v;
