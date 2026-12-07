@@ -260,6 +260,41 @@ def test_apply_ops_rejects_an_unknown_op(store):
         api.apply_ops(store, "g", [{"op": "explode"}])
 
 
+def test_set_param_in_a_batch_takes_param_and_value_for_one(store):
+    """The shape an agent writes by reflex. It used to answer ok and change
+    nothing — read `params`, found none, set nothing."""
+    api.add_node(store, "g", "Box")
+    api.apply_ops(store, "g", [{"op": "set_param", "node": "box_1",
+                                "param": "width", "value": 33}])
+    assert store.load("g").node("box_1").params["width"] == 33
+
+
+def test_an_op_with_a_key_it_does_not_take_is_refused_and_nothing_saved(store):
+    api.add_node(store, "g", "Box")
+    before = _raw(store)
+    for bad, word in (({"op": "set_param", "node": "box_1", "parmas": {"width": 3}},
+                       "'parmas'"),
+                      ({"op": "set_param", "node": "box_1"}, "needs params"),
+                      ({"op": "set_param", "node": "box_1", "params": {}}, "needs params"),
+                      ({"op": "set_param", "node": "box_1", "param": "width"}, "needs `value`"),
+                      ({"op": "set_param", "node": "box_1", "param": "width", "value": 2,
+                        "params": {"depth": 2}}, "not both"),
+                      ({"op": "connect", "from": "box_1.result", "too": "x.y"}, "'too'"),
+                      ({"op": "remove", "id": "box_1"}, "'id'")):
+        with pytest.raises(ValueError, match=word):
+            api.apply_ops(store, "g", [bad])
+    assert _raw(store) == before
+    # a comment is free on any op
+    api.apply_ops(store, "g", [{"op": "set_param", "node": "box_1",
+                                "params": {"width": 4}, "comment": "why"}])
+
+
+def test_set_param_with_nothing_to_set_is_an_error(store):
+    api.add_node(store, "g", "Box")
+    with pytest.raises(ValueError, match="needs params"):
+        api.set_param(store, "g", "box_1", {})
+
+
 # --- versions (hook only on this branch) -----------------------------------
 class _VersionedStore(GraphStore):
     def version(self, graph_id):

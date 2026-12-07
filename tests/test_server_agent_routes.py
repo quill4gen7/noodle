@@ -45,3 +45,11 @@ def test_a_failed_screenshot_is_never_a_200():
 def test_whole_graph_save_returns_its_warnings():
     r = _route('@app.post("/api/graph/{name}")')
     assert '"warnings": warnings' in r
+
+
+def test_the_set_param_route_takes_param_value_and_refuses_unknown_keys():
+    """{node, param, value} used to reach api.set_param as params={} and come
+    back ok having changed nothing."""
+    r = _route('@app.post("/api/graph/{name}/set_param")')
+    assert "api._set_param_args" in r
+    assert "does not take" in r

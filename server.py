@@ -1292,11 +1292,22 @@ async def graph_validate(name: str):
 @app.post("/api/graph/{name}/set_param")
 async def graph_set_param(name: str, body: dict = Body(...)):
     """`{node: <id or exact title>, params: {name: value}, base_version?}` —
-    validated against the catalog; unknown names / bad types are a 400."""
+    or `param` + `value` for one. Validated against the catalog; unknown
+    names / bad types / an unknown body key are a 400, never a silent ok."""
     require_project(name)
-    return _agent_call(api.set_param, GraphStore(PROJECTS_DIR), name,
-                       body.get("node") or body.get("node_id", ""),
-                       body.get("params") or {}, body.get("base_version"))
+
+    def call(store, graph_id):
+        extra = sorted(k for k in body if k not in (
+            "node", "node_id", "params", "param", "value", "base_version"))
+        if extra:
+            raise ValueError("set_param does not take %s (it takes: node, params "
+                             "or param + value, base_version)" % ", ".join(map(repr, extra)))
+        return api.set_param(store, graph_id,
+                             body.get("node") or body.get("node_id", ""),
+                             api._set_param_args({k: v for k, v in body.items()
+                                                  if k in ("params", "param", "value")}),
+                             body.get("base_version"))
+    return _agent_call(call, GraphStore(PROJECTS_DIR), name)
 
 
 @app.post("/api/graph/{name}/edit_code")

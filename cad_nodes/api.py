@@ -648,6 +648,8 @@ def set_param(store: GraphStore, graph_id: str, node_id: str, params: dict,
     validated against the catalog (or the CodeBlock's `#@param`s): an unknown
     name or an uncoercible value raises, naming the node and the param.
     Returns {node, params: <stored values>, version, notes?: [clamps]}."""
+    if not isinstance(params, dict) or not params:
+        raise ValueError("set_param needs params: {name: value} (non-empty)")
     _check_base_version(store, graph_id, base_version)
     graph = store.load(graph_id)
     node = resolve_node(graph, node_id)
@@ -753,10 +755,55 @@ OPS_HELP = (
     "ops: {op:'add_node', type, params?, position?, id?, title?, parent?} · "
     "{op:'connect', from:'node.socket', to:'node.socket'} · "
     "{op:'disconnect', id} or {op:'disconnect', from?, to?} · "
-    "{op:'set_param', node, params} · {op:'edit_code', node, old, new} · "
+    "{op:'set_param', node, params:{name: value}} (or param + value for one) · "
+    "{op:'edit_code', node, old, new} · "
     "{op:'set_code', node, code} · {op:'set_node', node, title?, preview?, "
     "bypassed?, color?, ...} · {op:'remove', node}. A node ref is an id, an "
     "exact title, or '$N' = the node created by op N (0-based) of this batch.")
+
+
+# The keys each op takes. A key outside its list is an ERROR, never ignored:
+# {op:'set_param', node, param:'x', value:5} used to answer ok and change
+# nothing (it read `params`, found none, and set nothing) — an agent believed
+# it and went on. `comment` is free on every op.
+_EP = ("from", "to", "from_node", "from_socket", "to_node", "to_socket")
+_OP_KEYS = {
+    "add_node": ("type", "node_type", "params", "position", "parent", "id", "title"),
+    "connect": _EP,
+    "disconnect": ("id",) + _EP,
+    "set_param": ("node", "params", "param", "value"),
+    "edit_code": ("node", "old", "new", "param"),
+    "set_code": ("node", "code"),
+    "remove": ("node",),
+    "delete_node": ("node",),
+}
+
+
+def _check_op_keys(op: dict) -> None:
+    allowed = _OP_KEYS.get(op["op"])
+    if allowed is None:                  # set_node checks its own; unknown ops below
+        return
+    extra = sorted(k for k in op if k not in allowed and k not in ("op", "comment"))
+    if extra:
+        raise ValueError(f"{op['op']} does not take {', '.join(map(repr, extra))} "
+                         f"(it takes: {', '.join(allowed)}). " + OPS_HELP)
+
+
+def _set_param_args(op: dict) -> dict:
+    """`params: {name: value}`, or `param` + `value` for a single one."""
+    has_one = "param" in op or "value" in op
+    if has_one and "params" in op:
+        raise ValueError("set_param takes `params` OR `param` + `value`, not both")
+    if has_one:
+        if "param" not in op or "value" not in op:
+            raise ValueError("set_param with `param` needs `value` too (or use "
+                             "params: {name: value})")
+        return {str(op["param"]): op["value"]}
+    params = op.get("params")
+    if not isinstance(params, dict) or not params:
+        raise ValueError("set_param needs params: {name: value} (non-empty), or "
+                         "param + value")
+    return params
 
 
 def apply_ops(store: GraphStore, graph_id: str, ops: list[dict],
@@ -786,6 +833,7 @@ def apply_ops(store: GraphStore, graph_id: str, ops: list[dict],
             if not isinstance(op, dict) or "op" not in op:
                 raise ValueError("each op must be an object with an 'op' key")
             kind = op["op"]
+            _check_op_keys(op)
             if kind == "add_node":
                 nid = _op_add_node(graph, op.get("type") or op.get("node_type", ""),
                                    op.get("params"), op.get("position"),
@@ -811,7 +859,7 @@ def apply_ops(store: GraphStore, graph_id: str, ops: list[dict],
                 results.append({"op": kind, "removed": removed})
             elif kind == "set_param":
                 node = resolve_node(graph, ref(op.get("node", "")))
-                stored = _apply_params(node, op.get("params") or {}, notes)
+                stored = _apply_params(node, _set_param_args(op), notes)
                 results.append({"op": kind, "node": node.id, "params": stored})
             elif kind == "edit_code":
                 results.append({"op": kind, **_op_edit_code(
