@@ -69,7 +69,9 @@ def test_the_editor_keeps_its_grid_axes_and_origin_until_it_asks():
     ctor = VIEWER.split("constructor(canvas")[1].split("\n  _loop()")[0]
     assert "new THREE.GridHelper(200, 40, 0x2a3346, 0x161b25)" in ctor
     assert "this._vista = null;" in ctor
-    assert "setVista" not in NODES                          # F3, not now
+    # F3: the editor asks only when its user leaves the default look, and
+    # going back is clearVista() — the old path (tests/test_vista_editor_agent.py)
+    assert "if (editorVistaIsLegacy(edVista)) viewer.clearVista();" in NODES
     # without a Vista the floor code does nothing
     assert "const v = this._vista;\n    if (!v) return;" in _method(VIEWER, "refloor")
 
