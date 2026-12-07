@@ -672,8 +672,15 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
   del dente u (frazione di passo, 0 = dente centrato su P; per un'elica corretta
   di s·tan β/r, per una cremagliera lungo `dir`) e la direzione w in cui la
   superficie primitiva corre: u_a + σ·u_b = 1/2 (mod 1), σ = −segno(w_a·w_b).
-  Sostituisce le tre formule (esterna, interna, cremagliera): i 72 test di prima
-  passano invariati. Coppia conica: stesso apice, angolo tra gli assi = δa+δb,
+  Con questa regola i 72 test di prima passano invariati, ma le coppie a denti
+  DRITTI restano sulle formule di prima: una coppia modellata dente contro dente
+  è un pareggio (mezzo passo avanti o indietro, entrambi in presa), e le formule
+  vecchie lo risolvono in un verso che nessuna regola unica riproduce. Con la
+  regola generica il cambio a due marce partiva un dente più in là, e il picco
+  all'innesto della 2ª passava da 14,56 a 42,46 mm³; un satellite
+  dell'epicicloidale finiva 30° più in là. Ora i report di tutti gli esempi sono
+  identici carattere per carattere a quelli di prima. La regola generica vale
+  quando c'è un'elica o un conico. Coppia conica: stesso apice, angolo tra gli assi = δa+δb,
   stessa distanza di cono. Coppia elicoidale: l'interasse usa il modulo
   trasversale e le eliche devono tenere la fase costante lungo la faccia
   (tan βa + σ·tan βb·(na·nb) = 0), altrimenti errore con l'angolo giusto.

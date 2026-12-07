@@ -4332,6 +4332,59 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 out.append(((ka, ga), (kb, gb), min(1.0, (hi - lo) / full)))
         return out
 
+    def gear_delta_straight(src, dst, TH, S):
+        \"\"\"How much body dst must turn (rad, its own joint angle) so that its
+        gear meshes with src's gear in the CURRENT poses, as (delta, pitch).
+        On the line of centres a tooth of one faces a space of the other; the
+        angles are measured on the actual tooth directions, so it holds for a
+        gear on a moving body too (a planet).\"\"\"
+        (ks, gs), (kd, gd) = src, dst
+        PO = poses(TH, S)
+        rp_ = rack_pair(src, dst, PO)
+        if rp_ is not None:
+            # phases AT THE PITCH POINT, in fractions of a pitch: the pinion's
+            # (0 = a tooth centred there, counted the way it turns), the rack's
+            # (0 = tooth 0's centre, counted along the rack). Interleaved teeth
+            # = u_r ± u_p = 1/2, the sign set by which way the pinion's pitch
+            # surface runs along the rack (sg_r).
+            (kp, gp), (kr, gr) = rp_
+            cp, n, xp, o, _ar, dr, nr = rack_geom(*rp_, PO)
+            e1, e2 = basis(n)
+            zp, mp = gp["z"], gr["m"]
+            u_p = (ang(-nr, e1, e2) - ang(xp, e1, e2)) * zp / (2 * math.pi)
+            P = cp - float(_np.dot(cp - o, nr)) * nr
+            u_r = float(_np.dot(P - o, dr)) / (math.pi * mp)
+            sg_r = 1.0 if float(_np.dot(_np.cross(n, nr), dr)) > 0 else -1.0
+            if kd == kr and gd is gr:
+                # the rack moves: +D mm along dr lowers u_r by D/(pi m)
+                err = u_r - (0.5 - sg_r * u_p)
+                err -= round(err)
+                return err * math.pi * mp, math.pi * mp
+            # the pinion turns: +delta about n lowers u_p by delta z/(2 pi)
+            err = u_p - sg_r * (0.5 - u_r)
+            err -= round(err)
+            Rp = PO[PAR[kd]][0] if PAR[kd] >= 0 else _np.eye(3)
+            sg = 1.0 if _np.dot(Rp @ N[kd], n) > 0 else -1.0
+            return err * 2 * math.pi / zp * sg, 2 * math.pi / zp
+        cs, ns, xs = gstate(ks, gs, PO)
+        cd, _nd, xd = gstate(kd, gd, PO)
+        e1, e2 = basis(ns)
+        v = cd - cs
+        perp = v - _np.dot(v, ns) * ns
+        phi = ang(perp, e1, e2)
+        ps, pd = ang(xs, e1, e2), ang(xd, e1, e2)
+        if gd.get("internal"):        # pinion -> its ring: same sense, pitch point beyond the pinion
+            tgt = phi + math.pi - (gs["z"] / gd["z"]) * (phi + math.pi - ps) - math.pi / gd["z"]
+        elif gs.get("internal"):      # ring -> a pinion inside it
+            tgt = phi - (gs["z"] / gd["z"]) * (phi - ps) - math.pi / gd["z"]
+        else:
+            tgt = phi + math.pi + math.pi / gd["z"] - (gs["z"] / gd["z"]) * (ps - phi)
+        Rp = PO[PAR[kd]][0] if PAR[kd] >= 0 else _np.eye(3)
+        sg = 1.0 if _np.dot(Rp @ N[kd], ns) > 0 else -1.0
+        pitch = 2 * math.pi / gd["z"]
+        d = (tgt - pd) * sg
+        return d - round(d / pitch) * pitch, pitch
+
     def gear_delta(src, dst, TH, S):
         \"\"\"How much body dst must move - rad of its joint angle, or mm along a
         rack - so that its teeth mesh with src's in the CURRENT poses, as
@@ -4341,6 +4394,11 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         spur, ring, rack, helical, bevel - on the actual tooth directions, so
         it holds for a gear on a moving body too (a planet).\"\"\"
         (ks, gs), (kd, gd) = src, dst
+        if not any(g.get(k) for g in (gs, gd) for k in ("helix", "bevel")):
+            # straight teeth keep their own formulas: the same physics, but a
+            # pair modelled tooth ON tooth (half a pitch off either way) breaks
+            # the tie as it always did, so saved projects keep their numbers
+            return gear_delta_straight(src, dst, TH, S)
         PO = poses(TH, S)
         P = pitch_point(src, dst, PO)
         us, ws = phase(ks, gs, PO, P)
