@@ -372,7 +372,15 @@ export function initVista(api) {
     if (!viewer.setViewInset) return;
     if (!open) { viewer.setViewInset(0); return; }
     const c = viewer.canvas.getBoundingClientRect(), p = panel.getBoundingClientRect();
-    viewer.setViewInset(Math.max(0, Math.min(c.bottom, p.bottom) - p.top));
+    let top = p.top;
+    // the timeline player sits just above the sheet on a phone: the part has to
+    // clear it too, or its lower half stays behind the ▶ bar
+    const tl = api.$ && api.$('tl');
+    if (tl && tl.getClientRects().length) {
+      const r = tl.getBoundingClientRect();
+      if (r.height && r.bottom >= top - 4 && r.top < top) top = r.top;
+    }
+    viewer.setViewInset(Math.max(0, Math.min(c.bottom, p.bottom) - top));
   }
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => inset()).observe(panel);
   phone.addEventListener && phone.addEventListener('change', inset);
