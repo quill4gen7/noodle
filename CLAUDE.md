@@ -6,6 +6,7 @@ i noodle* — non viene riscritta qui.
 
 **Che fork è**: ramo noodle-cb-trace — è il VERTICE della linea della linea noodle.
 **Cosa aggiunge**: bump di sicurezza deps-2026-10 (fastapi/starlette/multipart/mcp) + fast-path bboxes (optimal=False, view.bbox approx:true)
++ meccanismi completi (§5i della guida, PLAN_MECHANISM.md): giunti tipati, Coupling, Follower, Pin, Contact, collisioni misurate, Swept Volume, ⌇ Gioco, export pose, glb animato, ingranaggi dritti/elicoidali/conici, corona, cremagliera.
 
 ## Istruzioni generali (valgono per tutti i noodle*)
 

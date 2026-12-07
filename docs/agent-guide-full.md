@@ -1011,51 +1011,121 @@ quality, and the memo cache pays for it once. Full notes and every measurement i
   `examples/wind-tunnel.json`. Tests: `tests/test_fluid.py`. Agent-facing
   usage: AGENT_HELP topic `fluid`.
 
-## 5i. Mechanisms (category `mechanism`) — move one part, the connected ones follow
+## 5i. Mechanisms (category `mechanism`) — an assembly that moves, checked by collisions
 
-`SpurGear`, `Keyframes` (`KeyframeMotion`), `Joint`, `Mechanism` (catalog.py §12e,
-runtime in the PREAMBLE: `_spur_gear`, `_keyframes`, `_joint`, `_mechanism`). Full
-notes and measurements in **`PLAN_MECHANISM.md`**; it came from feedback
-`20261011-180120-creepyfinger-v4` (Animate cannot show coupled joints).
+Nodes (catalog.py §12e, runtime in the PREAMBLE): `Joint`, `Keyframes`
+(`KeyframeMotion`), `Coupling`, `Follower`, `Pin`, `Contact`, `Mechanism`,
+`Swept Volume`, `Export Animation`, and the gears `SpurGear` / `RingGear` / `Rack` /
+`BevelGear`. Runtime: `_joint`, `_keyframes`, `_coupling`/`_law`/`_cam_table`,
+`_follower`, `_pin`, `_contact`, `_mechanism`, `_swept_volume`, `_export_pose`,
+`_export_glb_anim`, `_spur_gear`/`_ring_gear`/`_rack`/`_bevel_gear`. Full notes,
+every measurement and the decisions in **`PLAN_MECHANISM.md`** (phase 1 from feedback
+`20261011-180120-creepyfinger-v4`; phase 2+ from quill and the client-modelling agent's
+iPhone-Duo hinge, a half that turns AND slides 4.7·sin θ). Agent-facing usage:
+AGENT_HELP topic `mechanism` — the agent who needed it did not know Mechanism existed,
+so keep that topic complete.
 
-- **Kinematics, checked by collisions — not dynamics.** Drivers (`turn`/`slide`/
-  `rpm` on a Joint) dictate degrees of freedom on a clock; a BFS per frame carries
-  them through the couplings live at that frame; a body nothing reaches keeps its
-  angle (neutral). Collisions are a manifold3d CHECK over sampled frames, reported
-  and output as `clash` — never a force. Pairs whose relative pose never changes
-  (a shaft through its own gear) are skipped.
-- **Gears find each other from the geometry, every frame**: parallel axes, centre
-  distance m(z1+z2)/2, faces overlapping along the axis. That is why a sliding-mesh
-  gearbox shifts with no special case (`examples/gearbox-2-speed.json`). Phase:
-  a tooth faces a space on the line of centres; `engage=clash` (default, quill's
-  choice) recovers the phase error of a pair entering mesh WHILE TURNING in
-  proportion to the axial overlap — the teeth grind during the entry and the check
-  shows it; `snap` jumps. The frame-0 alignment is assembly and always snaps.
-- **The gear's data rides on the shape** (`_noodle_gear`, world terms + the
-  Location it was built with; placement now = L_now · L_built⁻¹). Move/Rotate keep
-  it, a boolean does not — two gears on one shaft go into ONE Joint, not a Union.
-  Hence `at`, not `origin`, on SpurGear.
-- **A Joint's (and a Pin's) output is `data` that CARRIES geometry**:
-  `_GEOMETRY_CARRIERS` in the transpiler keeps their inputs out of the auto-preview,
-  or every body is drawn twice (at rest + posed — paid for: the shifted cluster
-  showed up twice at t=0.9; a Pin's point stayed behind as a stray dot).
-- **Closed loops** (a four-bar, a finger driven through a rod): `Joint.parent` puts a
-  joint ON another body (pivot/axis given at rest, then carried), and a `Pin` is a
-  point two bodies share. Free bodies tied to pins are solved per frame (damped
-  Gauss-Newton, warm-started from the previous frame — that keeps the linkage on
-  its assembly branch); a pin that cannot close is reported as `LOOP OPEN` (a dead
-  point). Verified on creepyfinger-v4's four-bar against its own kinematic table:
-  equal to 3 decimals, and it found the dead point at −13.9° the table had papered
-  over. Gear phase is measured on the actual tooth directions, so a gear on a
-  moving body (a planet) works too.
-- **Collisions are reported against the REST pose**: what already overlaps with
-  every angle at 0 (a horn on its spline, a hub in its bore) is listed apart from
-  what collides only while moving — otherwise the first one drowns the report.
-- Replay is the existing `keys` plan per body (a list → `Scene`, owner per shape),
-  so the frontend change was one entry in `TIMELINE_NODES`. `_mechanism` also
-  returns `trace` (seconds / degrees / mm per body) — the kinematic table.
+- **Kinematics, checked by collisions — never dynamics.** Drivers (`turn`/`slide`/
+  `rpm` on a Joint, or a plan wired there) dictate degrees of freedom on a clock;
+  per frame the solve carries them through laws, gears, `follows` and pins; a body
+  nothing reaches keeps its value. Collisions are a manifold3d CHECK over sampled
+  frames, reported and output as `clash` — never a force. Loose parts falling and
+  pouring stay in `Drop` (pybullet); a joint never turns physical.
+- **Joint**: ONE rigid body (every shape wired in moves as one piece). `kind` free
+  (cylindrical, the default — saved graphs unchanged) / revolute / prismatic / screw
+  (`pitch` mm/rev) / fixed, validated at assembly with a message saying what to use.
+  Axis `auto/x/y/z` or a wired `direction`. **`parent`** puts it ON another body:
+  pivot and direction are given at REST and ride with the parent, so motions compose.
+  `turn limits`/`slide limits` (`lo:hi`): a value DECIDED past its stop is held there
+  (`LIMIT`); a value TRANSMITTED past it (gears, pins) cannot be cut without breaking
+  the chain, so it is reported (`PAST LIMIT`).
+- **A coupling is a PLAN, like Keyframes and Motion, not a Joint param.** `Coupling`
+  plugs into `turn`/`slide` exactly where a Keyframes would: "a value as a function of
+  time" and "of another joint" have one shape. `law` is a closed `ast` whitelist
+  (`sind/cosd…` take DEGREES, `sin…` radians — `sin(x)` with x in degrees is wrong
+  silently, so both exist; a bad name lists the valid ones), or a cam `table`.
+  Laws form a graph between dofs, ordered once: a cycle or two laws on one value is an
+  assembly error. Frame order: drivers → laws on drivers only (BEFORE reading which
+  gears mesh — a slide decided by a law can bring a wheel into mesh) → propagation ↔
+  laws until stable → pins → again. Propagation never writes a value a law owns.
+- **Follower** = a value decided by CONTACT (cam follower, spring-loaded latch). It
+  MARCHES from the previous frame's value toward its spring and stops at contact, then
+  bisects to `tol` from the free side. Not "the extreme value that does not
+  interpenetrate": that answered 180° for an arm against a post — at 180° it had
+  already passed the post and was free again.
+- **Closed loops**: `Pin` = a point two bodies share. Unknowns = free angles AND the
+  slide of any undecided prismatic in the loop (a piston, a pin in a slot); damped LM,
+  warm-started from the previous frame (keeps the assembly branch). `LOOP OPEN` = a
+  dead point. Verified against closed forms (four-bar, slider-crank to 1e-6 mm).
+- **Gears find each other from the geometry, every frame.** The data rides on the
+  shape (`_noodle_gear`: z, normal module `m`, `mt` if helical, `helix`, width, pa,
+  centre, axis, xref, the build Location; `internal` / `rack{dir,normal,length}` /
+  `bevel{cone}`) — Move/Rotate keep it, a boolean does not, hence `at` not `origin`,
+  and two gears on one shaft go in ONE Joint, not a Union. Pairs: spur–spur, spur–ring
+  (m·|z1−z2|/2, same sense), pinion–rack (the rack answers with its joint's SLIDE),
+  bevel–bevel (shared apex, axes δa+δb apart, equal cone distance). A pinion meshes a
+  rack as long as its tip circle can reach an end tooth's flank (+ (w/2)·tan β for a
+  helical rack) — the pitch point alone ignored a pinion on the rack's very edge and
+  its teeth went through the first tooth. That is why a sliding-mesh gearbox shifts
+  with no special case. Conflicts between two decided gears are measured AT THE TEETH
+  (1 µm on the pitch circle), not in radians — rounded planet coordinates were false
+  CONFLICTs.
+- **Phase**: one generic rule — at the pitch point, tooth phase u (fraction of a pitch,
+  helix-corrected) and the direction w the pitch surface runs: u_a + σ·u_b = ½,
+  σ = −sign(w_a·w_b). **Used only with a helix or a bevel.** Straight pairs keep the
+  original formulas (`gear_delta_straight`): a pair modelled tooth-on-tooth is a TIE
+  (half a pitch either way meshes) and the old formulas break it in a direction no
+  single rule reproduces — with the generic one the gearbox's 2nd-gear entry peak
+  went 14.56 → 42.46 mm³ and a planet landed a tooth over. Every example's report is
+  pinned to be character-identical. `engage=clash` (default) makes a pair entering
+  mesh WHILE TURNING recover its phase error in proportion to the axial overlap, so
+  the check shows the grinding; frame 0 always snaps (assembly).
+- **Gear geometry** (all exact, all on the B-Rep lane): helical = the transverse
+  profile (module m/cos β, pressure angle atan(tan α/cos β), addendum still m) extruded with
+  rotation (`extrude_linear_with_rotation`); a helical RING is SEWN (twisted gap faces
+  + outer cylinder + annular caps): the boolean took 25 s, sewing 2.3 s, same volume.
+  Bevel = Tredgold (virtual gear z/cos δ on the back cone) lofted RULED between two
+  similar sections through the apex, ∩ the blank. `axis` takes -x/-y/-z. Mesh
+  NEAR-MISSES are reported as `NOT IN MESH A – B` with the move that fixes it (centre
+  distance, rack pitch line, faces, bevel apex/angle), only for pairs within reach that
+  never meshed through any pair; a rack pair that LEAVES mesh is `OUT OF MESH t=…`.
+- **Collisions are measured, not just detected.** Reference = the FIRST FRAME, not
+  every angle at 0 (the gearbox is modelled tooth-on-tooth there, 149 mm³, which hid
+  the real 14.6 mm³ shift clash). First contact bisected (40 steps) between frames on
+  interpolated joint values; per pair: interval, peak volume, depth 2V/A, centroid;
+  `Manifold.min_gap` per frame within a window → minimum gap (golden-section refined)
+  and `closest approach`. `Contact(a, b, mode)`: `expected` (listed, never counted;
+  "NEVER touches" if it does not), `ignore`, `clearance ≥ gap` over the whole motion.
+- **`contact precision` (0.02 mm) and `_tess_abs`**: build123d tessellates with a
+  RELATIVE deflection (`BRepMesh_IncrementalMesh(…, True, …)`) — asked 0.02 on a Ø20
+  cylinder it gave 0.028 mm, asked 0.005 still 0.024. The Mechanism tessellates a COPY
+  in absolute terms; the memo-cache original is untouched. The rest of the app
+  (`_to_mesh`, previews) still uses the relative one.
+- **A Joint's (and Pin's) output is `data` that CARRIES geometry**:
+  `_GEOMETRY_CARRIERS` keeps their inputs out of the auto-preview, or every body is
+  drawn twice (paid for: the shifted cluster appeared twice; a Pin's dot stayed behind).
+- **Replay is the existing `keys` plan per body** (a list → `Scene`, owner per shape):
+  the frontend change was one entry in `TIMELINE_NODES`. `trace` (seconds / degrees /
+  mm per body, couplings, limits, gaps) is the kinematic table. The clearance curves
+  ride the first body's plan as `anim.clearance`, so `/view`'s **⌇ Gioco**
+  (`webui/view-gap.js`) needs no new format; ✂ Sezione already cut moving parts.
+- **Files are as MODELLED**: `export pose` = `model` (default) puts every body back
+  with the EXACT inverse of its baked pose ops (not keyframe interpolation) — one gate,
+  `_export_pose`, on every file writer: Export nodes, ⬇, the 📦 bundle. `Export
+  Animation` writes a hand-built `.glb` (no dependency): one node per body, the part
+  as modelled, LINEAR translation/rotation channels = the same lerp+slerp as /view,
+  quaternions made continuous, root scaled mm→m and Z-up→Y-up. Khronos validator: 0
+  errors, 0 warnings.
+- **Swept Volume** reads the body's `keys` plan (Mechanism, Animate, Drop bodies) with
+  the viewer's own interpolation; adaptive step bounded on the 8 bbox corners (a rigid
+  motion is affine in the point); `frame` = relative to another body, `coords model` =
+  where that part was modelled, so subtracting it from the Box wired into the frame's
+  Joint makes the pocket without a graph cycle (`examples/swing-pocket`).
+- Examples: `gearbox-2-speed`, `hinge-slide`, `cam-follower`, `swing-pocket`,
+  `slider-crank`, `planetary-rack`, `bevel-helical`, creepyfinger's four-bar.
 - Tests: `tests/test_mechanism.py` (pure-Python, stand-in shapes carrying
-  `_noodle_gear`, collision check off).
+  `_noodle_gear`, collision check off) and `tests/test_mechanism_collide.py` (real
+  teeth and manifold3d — needs the image; checked against analytic answers).
 
 ## 5b. Lists & fan-out (Grasshopper-style)
 
