@@ -209,14 +209,16 @@ required inputs, unknown / badly typed / out-of-range stored params).
   [ {"op": "add_node", "type": "Box", "params": {"width": 40}, "title": "Body"},
     {"op": "add_node", "type": "FilletChamfer", "params": {"size": 2}},
     {"op": "connect", "from": "$0.result", "to": "$1.part"},  // $N = node made by op N
-    {"op": "set_param", "node": "Height", "params": {"value": 12}},
+    {"op": "set_param", "node": "Height", "params": {"value": 12}}, // or "param": "value", "value": 12
     {"op": "edit_code", "node": "n12", "old": "r = 3", "new": "r = 4"},
     {"op": "set_node", "node": "Body", "preview": true},       // title/preview/bypassed/color
     {"op": "disconnect", "from": "n3.result", "to": "n5.shape"}, // or {"op":"disconnect","id":"c7"}
     {"op": "remove", "node": "n9"} ]
   ```
   Also `{"op": "set_code", "node", "code"}`. Returns per-op results, the ids
-  created (`"$0": "box_1"`), validation warnings and positions it placed.
+  created (`"$0": "box_1"`), validation warnings and positions it placed. A key
+  an op does not take is an ERROR (nothing saved), never ignored; `comment` is
+  free on every op.
 - **`cad_edit_code(graph_id, node, old, new)`** — exact string replacement in
   a CodeBlock: `old` must occur exactly once (0 or 2+ matches is an error). Much
   cheaper than resending a whole script with `cad_set_code`.
@@ -240,7 +242,7 @@ section is slow, or where a run fails (`run=True` → `failed_in`).
 | `GET /api/projects` · `DELETE /api/projects/{name}` | list / delete projects |
 | `GET /api/graph/{name}/compact?node=&positions=0` | compact graph (`cad_get_graph`) |
 | `POST /api/graph/{name}/ops` body=`{ops, base_version?}` | atomic batch (`cad_apply_ops`) |
-| `POST /api/graph/{name}/set_param` body=`{node, params, base_version?}` | validated params by id or title (`cad_set_param`) |
+| `POST /api/graph/{name}/set_param` body=`{node, params, base_version?}` (or `param` + `value`) | validated params by id or title (`cad_set_param`) |
 | `POST /api/graph/{name}/edit_code` body=`{node, old, new, base_version?}` | CodeBlock str-replace (`cad_edit_code`) |
 | `GET /api/graph/{name}/validate` | check without running (`cad_validate`) |
 | `POST /api/graph/{name}/arrange` | tidy layout and save (`cad_arrange`) |
@@ -674,6 +676,10 @@ Nodes, category `mechanism`:
   teeth/mate swapped, axes `shaft_angle` apart (z and x for 90°). `module` is
   at the outer end. `examples/bevel-helical` (helical pair + bevel pair on one
   shaft: a right-angle drive).
+- `NOT IN MESH A – B: …` in the report = two gears of the same module that
+  never meshed but sit within reach of it: it says what is off (centre
+  distance, a rack's pitch line, faces missing, a bevel's apex or shaft angle)
+  and the move that fixes it. Read it before "no gear pairs".
 - `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
   slider-crank); the free bodies are solved every frame — free angles AND the
   slide of an undriven prismatic Joint in the loop (the piston: give it no

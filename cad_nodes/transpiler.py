@@ -4670,13 +4670,120 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         prev_keys = keys
         return pairs
 
+    def _v(x):
+        return "(%s)" % ", ".join("%.2f" % (0.0 if abs(c) < 5e-3 else c) for c in x)
+
+    def near_misses(PO, ever):
+        \"\"\"Pairs of the same module that NEVER meshed but sit close to where
+        they would: say what is off and by how much, in the pose they were
+        modelled in. A rack placed with its `at` on the pinion's centre used to
+        report only "no gear pairs" and a collision.\"\"\"
+        out = []
+        meshed = {(k1, k2) for (k1, g1), (k2, g2) in cand
+                  if (id(g1), id(g2)) in ever}
+        meshed |= {(b_, a_) for a_, b_ in meshed}
+        for A, B in cand:
+            (ka, ga), (kb, gb) = A, B
+            if (id(ga), id(gb)) in ever or (ka, kb) in meshed:
+                continue                    # these two bodies mesh anyway
+            why, m = [], ga["m"]
+            tol = max(0.05, 0.02 * m)
+            if ga.get("bevel"):
+                pa_, pb_ = apex(ka, ga, PO), apex(kb, gb, PO)
+                na, nbx = gstate(ka, ga, PO)[1], gstate(kb, gb, PO)[1]
+                th = math.degrees(math.acos(max(-1.0, min(1.0, float(_np.dot(na, nbx))))))
+                want = math.degrees(ga["cone"] + gb["cone"])
+                Ra = rp_of(ga) / math.sin(ga["cone"])
+                Rb = rp_of(gb) / math.sin(gb["cone"])
+                gap = float(_np.linalg.norm(pa_ - pb_))
+                if gap > Ra or abs(th - want) > 30:
+                    continue                    # not meant to go together
+                if gap > tol:
+                    why.append("their apexes are %.2f mm apart: give both the same "
+                               "`at` (%s is at %s, %s at %s)"
+                               % (gap, nm(ka), _v(pa_), nm(kb), _v(pb_)))
+                if abs(th - want) > 0.06:
+                    why.append("their axes are %.1f° apart, the pair is cut for %.1f° "
+                               "(shaft_angle)" % (th, want))
+                if abs(Ra - Rb) > tol:
+                    why.append("their cone distances differ (%.2f vs %.2f): make "
+                               "them as one pair — teeth and mate_teeth swapped, "
+                               "same module and shaft angle" % (Ra, Rb))
+            elif rack_pair(A, B, PO) is not None:
+                (kp, gp), (kr, gr) = rack_pair(A, B, PO)
+                cp, n, _xp, o, ar, dr, nr = rack_geom((kp, gp), (kr, gr), PO)
+                v = cp - o
+                h, x, al = (float(_np.dot(v, nr)), float(_np.dot(v, dr)),
+                            float(_np.dot(v, ar)))
+                rp, pit = rp_of(gp), math.pi * gr.get("mt", gr["m"])
+                lo = max(-gr["width"] / 2, al - gp["width"] / 2)
+                hi = min(gr["width"] / 2, al + gp["width"] / 2)
+                h_ok, x_ok, f_ok = abs(h - rp) <= tol, -pit / 2.0 - 1e-6 <= x <= gr["length"] - pit / 2.0 + 1e-6, hi - lo > 1e-6
+                # tell only what is a slip: in reach of the teeth, at most one
+                # thing off by a lot (the rack whose `at` is on the pinion)
+                if not (-rp <= h <= rp + 2 * m) or x < -rp - pit or x > gr["length"] + rp:
+                    continue
+                if not f_ok and (not h_ok or lo - hi > m):
+                    continue
+                if _np.linalg.norm(_np.cross(n, ar)) > 1e-3:
+                    why.append("the pinion's axis is not along the rack's face width "
+                               "(the rack's teeth run along %s, its faces along %s)"
+                               % (_v(dr), _v(ar)))
+                if not h_ok:
+                    why.append("the pinion's centre is %.2f mm from the rack's pitch "
+                               "line and must be %.2f: move the rack by %s (its `at` "
+                               "is where it STARTS on the pitch line, %.2f mm from the "
+                               "pinion's centre toward the rack)"
+                               % (h, rp, _v((h - rp) * nr), rp))
+                if not x_ok:
+                    why.append("the pinion is off the end of the rack (%.2f mm along "
+                               "it, the teeth run 0–%.2f)" % (x + pit / 2.0, gr["length"]))
+                if not f_ok:
+                    why.append("their faces miss each other by %.2f mm across the "
+                               "face width" % (lo - hi))
+            else:
+                ca, na, _x = gstate(ka, ga, PO)
+                cb, nbx, _x = gstate(kb, gb, PO)
+                if _np.linalg.norm(_np.cross(na, nbx)) > 1e-3:
+                    continue
+                v = cb - ca
+                al = float(_np.dot(v, na))
+                perp = v - al * na
+                d = float(_np.linalg.norm(perp))
+                inner = ga.get("internal") or gb.get("internal")
+                need = abs(rp_of(ga) - rp_of(gb)) if inner else rp_of(ga) + rp_of(gb)
+                lo = max(-ga["width"] / 2, al - gb["width"] / 2)
+                hi = min(ga["width"] / 2, al + gb["width"] / 2)
+                d_ok, f_ok = abs(d - need) <= tol, hi - lo > 1e-6
+                # a slip, not two gears that were never meant to meet: the
+                # faces overlap and the tips touch (or nearly), or the centre
+                # distance is right and the faces just miss
+                reach = (abs(d - need) <= 3 * m) if inner else (d <= need + 2.5 * m)
+                if not ((f_ok and reach) or (d_ok and lo - hi <= m)):
+                    continue
+                if not d_ok:
+                    u = perp / d if d > 1e-9 else _np.zeros(3)
+                    why.append("their centres are %.2f mm apart across the axes and "
+                               "must be %.2f (%s): move %s by %s"
+                               % (d, need, "inside: (ring − pinion) pitch radii" if inner
+                                  else "the sum of the pitch radii", nm(kb),
+                                  _v((need - d) * u)))
+                if not f_ok:
+                    why.append("their faces miss each other by %.2f mm along the axis"
+                               % (lo - hi))
+            if why:
+                out.append("NOT IN MESH %s – %s: %s" % (nm(ka), nm(kb), "; ".join(why)))
+        return out
+
     n_fr = int(min(2000, max(2, round(Ttot * 60.0))))
     times = [Ttot * i / n_fr for i in range(n_fr + 1)]
     tau_b = t * Ttot
     run = sorted(set(times) | {tau_b})
     rec, baked, pairs_b = {}, None, []
+    ever = set()                          # every pair that meshed at some frame
     for q, tau in enumerate(run):
         pairs = step(tau, q == 0)
+        ever |= {pkey(pr) for pr in pairs}
         snap = (list(TH), list(S))
         rec[tau] = snap
         if tau == tau_b:
@@ -5062,6 +5169,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                             sgn * ga["z"] / gb["z"] * sa * sb, tail))
     elif cand:
         lines.append("in mesh at t: no gear pairs")
+    for msg in near_misses(POS[times[0]], ever):
+        lines.append(msg)
     lines.append("angles at t: " + ", ".join(
         "%s %.1f°" % (nm(k), math.degrees(baked[0][k])) for k in range(nb)))
     slid = [k for k in range(nb) if slide_f[k] is not None

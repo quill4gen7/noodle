@@ -972,3 +972,53 @@ def test_bevels_mesh_only_on_a_shared_apex_and_the_right_shaft_angle():
                        xref=(0, 1, 0))], "B")]
     tr = solve(js)["trace"]
     assert abs(at(tr, "B", 1.0) - at(tr, "B", 0.0)) == pytest.approx(90.0, abs=1e-6)
+
+
+# --- NOT IN MESH: say what is off, not just "no gear pairs" -------------------
+def _not_in_mesh(report):
+    return [l for l in report.splitlines() if l.startswith("NOT IN MESH")]
+
+
+def test_a_rack_placed_on_the_pinions_centre_says_where_to_move_it():
+    """The slip a tester actually made: the rack's `at` on the pinion's centre
+    instead of on the pitch line below it."""
+    zp, m = 16, 2.0
+    pin = joint([gear(zp, m, center=(30, 16, 0))], "pinion", _kind="revolute",
+                _turn=turns("0:0, 1:90"))
+    rk = joint([rack(30, m, start=(30, 16, 0))], "rack", _kind="prismatic")
+    rep = solve([pin, rk])["report"]
+    (line,) = _not_in_mesh(rep)
+    assert "pinion – rack" in line and "0.00 mm from the rack's pitch line" in line
+    assert "must be 16.00" in line and "move the rack by (0.00, -16.00, 0.00)" in line
+
+
+def test_two_spurs_a_little_too_far_apart_are_told_the_distance():
+    js = [joint([gear(20)], "A", _turn=turns("0:0, 1:90")),
+          joint([gear(30, center=(52, 0, 0))], "B")]
+    (line,) = _not_in_mesh(solve(js)["report"])
+    assert "52.00 mm apart" in line and "must be 50.00" in line
+    assert "move B by (-2.00, 0.00, 0.00)" in line
+    # right distance, faces just missing along the axis
+    js = [joint([gear(20, width=8)], "A", _turn=turns("0:0, 1:90")),
+          joint([gear(30, width=8, center=(50, 0, 9))], "B")]
+    (line,) = _not_in_mesh(solve(js)["report"])
+    assert "faces miss each other by 1.00 mm" in line
+
+
+def test_gears_never_meant_to_meet_are_not_reported():
+    """A gearbox: the 20 and the 30 on parallel shafts are 60 apart, 10 more
+    than they would need — separate gears, not a slip. And a planet next to
+    a pinion on another plane of the sun's shaft."""
+    js = [joint([gear(20)], "A", _turn=turns("0:0, 1:90")),
+          joint([gear(30, center=(60, 0, 0))], "B")]
+    assert not _not_in_mesh(solve(js)["report"])
+    js = [joint([gear(20), gear(12, center=(0, 0, 12))], "sun", _turn=turns("0:0, 1:90")),
+          joint([gear(20, center=(40, 0, 0)), gear(12, center=(40, 0, 30))], "B")]
+    assert not _not_in_mesh(solve(js)["report"])    # the bodies mesh anyway
+
+
+def test_bevels_off_their_shared_apex_are_told_so():
+    js = [joint([bevel(20, 20)], "A", _turn=turns("0:0, 1:90")),
+          joint([bevel(20, 20, axis=(1, 0, 0), xref=(0, 1, 0), apex=(0, 0, 1.5))], "B")]
+    (line,) = _not_in_mesh(solve(js)["report"])
+    assert "apexes are 1.50 mm apart" in line and "same `at`" in line

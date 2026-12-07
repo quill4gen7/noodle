@@ -696,3 +696,22 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
 - Fuori: conici a spirale e ipoidi, elicoidali ad assi sghembi (ruote
   incrociate) e vite senza fine — tutti hanno strisciamento lungo il dente e
   un'altra cinematica del contatto.
+
+## Registro: due segnalazioni dalle prove di viola-cerchio (2026-12-07)
+
+- Report `NOT IN MESH A – B: …`: due ingranaggi dello stesso modulo che non
+  ingranano MAI ma sono a portata di presa. Dice cosa non torna e di quanto
+  spostarli: interasse, linea primitiva della cremagliera, facce che non si
+  sovrappongono, fuori dalla cremagliera, apice o angolo dei conici. Il caso
+  vero era una cremagliera con `at` nel centro del pignone, che dava solo «no
+  gear pairs» e una collisione; ora dice «move the rack by (0, −16, 0)».
+  Contro i falsi allarmi si segnala solo quello che sembra una svista: le facce
+  si sovrappongono e le teste si toccano o quasi, oppure l'interasse è giusto e
+  le facce mancano di al massimo un modulo; mai tra due corpi che ingranano già
+  con un'altra coppia. Negli esempi (cambio, epicicloidale, …) non compare
+  nessuna riga.
+- Agenti: in `/ops` una chiave che l'op non prende è un errore, e non si salva
+  niente. Prima `{op:'set_param', node, param, value}` rispondeva ok e non
+  cambiava nulla. `set_param` accetta ora anche `param` + `value` per un solo
+  parametro, sia in `/ops` sia nella rotta HTTP singola, che rifiuta le chiavi
+  sconosciute; `params` vuoto è un errore.
