@@ -1022,3 +1022,21 @@ def test_bevels_off_their_shared_apex_are_told_so():
           joint([bevel(20, 20, axis=(1, 0, 0), xref=(0, 1, 0), apex=(0, 0, 1.5))], "B")]
     (line,) = _not_in_mesh(solve(js)["report"])
     assert "apexes are 1.50 mm apart" in line and "same `at`" in line
+
+
+def test_a_pinion_on_the_racks_first_tooth_drives_it_then_runs_off():
+    """The pinion stands over the rack's very start: its teeth reach the first
+    tooth, so the pair is in mesh from frame 0 (it used to be ignored and the
+    teeth went through each other). Turning ccw pushes the rack +X, i.e. the
+    pinion walks off the start; the report says when."""
+    zp, m = 16, 2.0
+    pin = joint([gear(zp, m, center=(30, 16, 0))], "pinion", _kind="revolute",
+                _turn=turns("0:0, 1:180"))
+    rk = joint([rack(20, m, start=(30, 0, 0))], "rack", _kind="prismatic")
+    out = solve([pin, rk])
+    tr = out["trace"]
+    s = tr["slide"][1]
+    assert s[1] > s[0]                                   # it moved at once
+    assert "OUT OF MESH" in out["report"] and "pinion left rack" in out["report"]
+    assert s[-1] == pytest.approx(max(s), abs=1e-9)      # then left where it was
+    assert not _not_in_mesh(out["report"])

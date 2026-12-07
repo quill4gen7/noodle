@@ -715,3 +715,14 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
   cambiava nulla. `set_param` accetta ora anche `param` + `value` per un solo
   parametro, sia in `/ops` sia nella rotta HTTP singola, che rifiuta le chiavi
   sconosciute; `params` vuoto è un errore.
+- Il caso vero di viola-cerchio era un altro: il pignone stava sul BORDO
+  iniziale della cremagliera, alla distanza giusta. La coppia era in presa solo
+  se il punto primitivo cadeva dentro la dentiera, e qui stava esattamente sul
+  bordo: la cremagliera restava ferma e i denti si compenetravano (1,1 mm per
+  111 fotogrammi). Ora la coppia è in presa finché i denti del pignone POSSONO
+  toccare un dente della cremagliera: cerchio di testa del pignone contro il
+  fianco del primo e dell'ultimo dente, a ogni profondità raggiunta, più
+  (w/2)·tan β per una cremagliera elicoidale. Senza quel termine restava un
+  contatto di 0,2 mm. Il pignone spinge la cremagliera fuori di sé e poi gira a
+  vuoto, senza collisioni; il report scrive `OUT OF MESH t=…`. I report degli
+  esempi restano identici.

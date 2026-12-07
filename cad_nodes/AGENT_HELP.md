@@ -679,7 +679,9 @@ Nodes, category `mechanism`:
 - `NOT IN MESH A – B: …` in the report = two gears of the same module that
   never meshed but sit within reach of it: it says what is off (centre
   distance, a rack's pitch line, faces missing, a bevel's apex or shaft angle)
-  and the move that fixes it. Read it before "no gear pairs".
+  and the move that fixes it. Read it before "no gear pairs". A pinion is in
+  mesh with a rack as long as its teeth can reach a rack tooth (so a pinion on
+  the rack's very edge drives it); `OUT OF MESH t=…` says when one leaves it.
 - `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
   slider-crank); the free bodies are solved every frame — free angles AND the
   slide of an undriven prismatic Joint in the loop (the piston: give it no

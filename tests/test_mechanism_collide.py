@@ -544,3 +544,20 @@ def test_the_bevel_pitch_point_is_on_both_pitch_cones():
     assert a.is_inside(V(15.0, 0, 30.0 - 0.01))
     bb = a.bounding_box()
     assert bb.max.X == pytest.approx(15 + 2 * math.cos(d["cone"]), abs=0.05)
+
+
+def test_a_real_helical_pinion_on_the_racks_edge_pushes_it_off_without_touching():
+    """A tester's case: a 16-tooth helical pinion standing right over the start
+    of a 20-tooth helical rack. Its teeth touch the first tooth, so the pair
+    is in mesh until they can no longer reach — the reach counts the lean of
+    a helical tooth across the face — and nothing goes through anything."""
+    m, b = 2.0, 20.0
+    mt = m / math.cos(math.radians(b))
+    pin = G["_spur_gear"](16, m, 10.0, 3.0, "z", 20.0, 0.1, 0.0, V(150, 0, 0), b)
+    rk = G["_rack"](20, m, 10.0, 6.0, 20.0, 0.1, V(150, -mt * 8, 0), b)
+    jp = G["_joint"]([pin], _kind="revolute", _turn=G["_keyframes"]("0:0, 1:180"),
+                     _id="p", _name="pinion")
+    jr = G["_joint"]([rk], _kind="prismatic", _id="r", _name="rack")
+    out = G["_mechanism"]([jp, jr], 1.0, 0.0, 0.0, "clash", 120)
+    _no_clash(out)
+    assert "OUT OF MESH" in out["report"]

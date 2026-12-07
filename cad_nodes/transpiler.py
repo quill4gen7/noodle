@@ -4274,6 +4274,25 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                                 math.degrees(gb.get("helix", 0.0)),
                                 J[kb]["name"], math.degrees(math.atan(want))))
 
+    def rack_reach(gp, gr):
+        \"\"\"How far from tooth 0's centre (along the rack, mm) the pinion's
+        centre can be and still touch a rack tooth: the pinion's tip circle
+        against the first tooth's flank, at every depth the tip reaches. The
+        same beyond the last tooth. A pinion standing on the rack's very edge
+        is IN mesh with its first tooth - its teeth reach it.\"\"\"
+        rp, m = rp_of(gp), gp["m"]
+        ra = rp + m
+        cb = math.cos(gr.get("helix", 0.0))
+        ta = math.tan(math.radians(gr["pa"])) / cb          # transverse flank slope
+        half = math.pi * gr.get("mt", gr["m"]) / 4.0
+        best = 0.0
+        for i in range(41):
+            y = -m + 2 * m * i / 40.0                       # depth below the tip line
+            best = max(best, math.sqrt(max(0.0, ra * ra - (rp - y) ** 2)) - y * ta)
+        # a helical rack's tooth leans across the face: at the face edge it
+        # sits (w/2)·tan(beta) further along
+        return best + half + gr["width"] / 2.0 * abs(math.tan(gr.get("helix", 0.0)))
+
     def live_pairs(PO):
         out = []
         for (ka, ga), (kb, gb) in cand:
@@ -4300,8 +4319,9 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                     continue                    # not on the pitch line (or behind it)
                 x = float(_np.dot(v, dr))
                 pit = math.pi * gr.get("mt", gr["m"])
-                if x < -pit / 2.0 or x > gr["length"] - pit / 2.0:
-                    continue                    # off the end of the rack
+                reach = rack_reach(gp, gr)
+                if x < -reach or x > gr["length"] - pit + reach:
+                    continue                    # its teeth cannot reach a rack tooth
                 along = float(_np.dot(v, ar))
                 lo = max(-gr["width"] / 2, along - gp["width"] / 2)
                 hi = min(gr["width"] / 2, along + gp["width"] / 2)
@@ -4419,6 +4439,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     S = [0.0] * nb
     engaging = {}               # pair key -> phase error (rad) still to recover
     prev_keys = set()
+    prev_racks = {}                       # rack pair key -> (pinion, rack) names
+    ran_off = []                          # (tau, pinion, rack): left mesh mid-motion
     events, conflicts, misses = [], {}, []
 
     def pkey(pr):
@@ -4588,7 +4610,7 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         return set(U)
 
     def step(tau, first):
-        nonlocal prev_keys
+        nonlocal prev_keys, prev_racks
         tc = min(tau, T)
         gslide.clear()
         for k in range(nb):
@@ -4668,6 +4690,15 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                             or (lim[1] is not None and val > lim[1] + 1e-6)):
                     lim_past.setdefault((k, which), []).append((tau, val))
         prev_keys = keys
+        racks_now = {}
+        for pr in pairs:
+            rk_ = rack_pair(pr[0], pr[1], None)
+            if rk_ is not None:
+                racks_now[pkey(pr)] = (J[rk_[0][0]]["name"], J[rk_[1][0]]["name"])
+        for key_, names in prev_racks.items():
+            if key_ not in racks_now:
+                ran_off.append((tau,) + names)
+        prev_racks = racks_now
         return pairs
 
     def _v(x):
@@ -4718,7 +4749,7 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 rp, pit = rp_of(gp), math.pi * gr.get("mt", gr["m"])
                 lo = max(-gr["width"] / 2, al - gp["width"] / 2)
                 hi = min(gr["width"] / 2, al + gp["width"] / 2)
-                h_ok, x_ok, f_ok = abs(h - rp) <= tol, -pit / 2.0 - 1e-6 <= x <= gr["length"] - pit / 2.0 + 1e-6, hi - lo > 1e-6
+                h_ok, x_ok, f_ok = abs(h - rp) <= tol, -rack_reach(gp, gr) <= x <= gr["length"] - pit + rack_reach(gp, gr), hi - lo > 1e-6
                 # tell only what is a slip: in reach of the teeth, at most one
                 # thing off by a lot (the rack whose `at` is on the pinion)
                 if not (-rp <= h <= rp + 2 * m) or x < -rp - pit or x > gr["length"] + rp:
@@ -4736,8 +4767,12 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                                "pinion's centre toward the rack)"
                                % (h, rp, _v((h - rp) * nr), rp))
                 if not x_ok:
+                    tgt = 0.0 if x < 0 else gr["length"] - pit     # the nearest end tooth
                     why.append("the pinion is off the end of the rack (%.2f mm along "
-                               "it, the teeth run 0–%.2f)" % (x + pit / 2.0, gr["length"]))
+                               "it, the teeth run 0–%.2f): move the rack by %s to put "
+                               "its %s tooth under the pinion"
+                               % (x + pit / 2.0, gr["length"], _v((x - tgt) * dr),
+                                  "first" if x < 0 else "last"))
                 if not f_ok:
                     why.append("their faces miss each other by %.2f mm across the "
                                "face width" % (lo - hi))
@@ -5181,6 +5216,11 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     for tau, a, b, d in events:
         lines.append("engage t=%.3f (%.2f s): %s → %s, phase error %.2f° (%s)"
                      % (tau / Ttot, tau, a, b, d, _engage))
+    for tau, a, b in ran_off:
+        lines.append("OUT OF MESH t=%.3f (%.2f s): %s left %s — past the end of "
+                     "its teeth, or moved away; from here the rack stays put and "
+                     "the pinion turns alone"
+                     % (tau / Ttot, tau, a, b))
     for (a, b), tau in conflicts.items():
         lines.append("CONFLICT from t=%.3f: %s and %s are both driven and disagree — "
                      "a locked loop, or two drivers on one train" % (tau / Ttot, a, b))
