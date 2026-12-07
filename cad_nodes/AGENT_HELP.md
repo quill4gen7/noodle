@@ -653,6 +653,15 @@ Nodes, category `mechanism`:
   by the gap. Do NOT union 45 hand-posed copies.
 - `follows` + `ratio` on a Joint: linear turn coupling (belt, splined cluster,
   reversal). `SpurGear`s on different Joints find their mesh from geometry.
+- `RingGear` (internal teeth) and `Rack` mesh with a SpurGear the same way —
+  place them and the Mechanism finds the pair, ratio and tooth phase. Ring:
+  centres m·(ring − pinion)/2 apart, same sense of rotation; a planetary set =
+  sun + planets (Joints with the CARRIER as `parent`) + ring, sun + 2·planet =
+  ring teeth, drive any one member and fix another. Rack: `at` = its start on
+  the pitch line, along +X, teeth +Y; pinion on Z, centre m·z/2 above. Put the
+  rack on a prismatic Joint (no slide: the pinion decides it, π·m·z per turn;
+  a slide: it turns the pinion) or a fixed one (a track a pinion on a sliding
+  carriage rolls along). `examples/planetary-rack`.
 - `Pin(a, b, at)` — a point two bodies share: closes a loop (four-bar,
   slider-crank); the free bodies are solved every frame — free angles AND the
   slide of an undriven prismatic Joint in the loop (the piston: give it no

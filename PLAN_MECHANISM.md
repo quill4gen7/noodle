@@ -618,3 +618,31 @@ cambio con la tassellazione assoluta: 3,4 s (era 3,0–3,3).
 - Esempio `slider-crank` (manovella, biella, pistone, canna + Contact ≥ 0,15 e
   contatto atteso biella × pistone, Export Animation): a θ = 54° il report dà
   −4,95 mm = la formula; biella a −11,7° nel mondo = asin(−r·sin θ/L).
+
+## Registro del punto 7d — cremagliera e ingranaggi interni (2026-12-07)
+
+- Nodi `RingGear` (corona interna: cilindro meno un "utensile" che è una ruota
+  esterna con addendum/dedendum scambiati, 1,25m fuori e 1m dentro; il gioco
+  allarga i vani) e `Rack` (fianchi dritti all'angolo di pressione, `at` =
+  inizio sul primitivo). Stessi dati `_noodle_gear` della SpurGear (+
+  `internal`, o `rack` con `dir`/`normal`/`length`), quindi Move/Rotate li
+  portano con sé. `_gear_place` ora è condiviso tra Spur e Ring.
+- Solutore: le coppie possibili sono pignone–pignone, pignone–corona,
+  pignone–cremagliera. Interasse m·|z1−z2|/2 per la corona; la fase dentro la
+  corona si calcola sul punto primitivo che sta OLTRE il pignone (stesso verso
+  di rotazione). Per la cremagliera le due fasi si misurano nel punto primitivo,
+  in frazioni di passo; la cremagliera risponde con lo SCORRIMENTO del suo
+  giunto (se nessuno lo decide) e lo tiene tra un fotogramma e l'altro.
+  Su un giunto fisso è il binario su cui rotola un pignone portato da un
+  carrello.
+- Il conflitto tra due ingranaggi già decisi si misura ora AI DENTI (1 µm sul
+  primitivo), non a 1e-6 rad: tre satelliti messi con coordinate arrotondate a
+  4 decimali davano CONFLICT a vuoto.
+- Verifiche: rapporto di Willis (ring fisso, portatreno guidato → sole a
+  1 + Zr/Zs) sui dati e con i denti veri (sole 15, 3 satelliti 12, corona 39:
+  nessuna collisione in 60 fotogrammi, gioco minimo 0,093 mm sole–satellite =
+  backlash·cos 20°, 0,037 corona–satellite); pignone vero su cremagliera vera
+  per −300°: nessuna collisione, corsa = r·θ al micron; area del profilo della
+  cremagliera = formula; corona con un dente su +X e un vano a mezzo passo.
+- Esempio `planetary-rack`: epicicloidale con un pignone sull'albero del sole
+  che spinge una cremagliera (56,55 mm per giro).

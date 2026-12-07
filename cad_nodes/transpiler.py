@@ -2843,7 +2843,8 @@ def _animate(_shape, _motion=None, _t=1.0, _hold=0.0):
     return res
 
 
-def _gear_profile(_z, _m, _pa_deg=20.0, _backlash=0.1, _n_flank=8, _n_arc=3):
+def _gear_profile(_z, _m, _pa_deg=20.0, _backlash=0.1, _n_flank=8, _n_arc=3,
+                  _add=1.0, _ded=1.25):
     \"\"\"Closed 2D involute outline of a spur gear, tooth 0 centred on +X.
     `_backlash` = mm of circumferential play taken off each tooth at the pitch
     circle. Below the base circle the flank runs radially down to the root.\"\"\"
@@ -2852,8 +2853,8 @@ def _gear_profile(_z, _m, _pa_deg=20.0, _backlash=0.1, _n_flank=8, _n_arc=3):
     pa = math.radians(_pa_deg)
     rp = _m * _z / 2.0
     rb = rp * math.cos(pa)
-    ra = rp + _m
-    rf = rp - 1.25 * _m
+    ra = rp + _add * _m
+    rf = rp - _ded * _m
     half = math.pi / (2 * _z) - (_backlash / 2.0) / rp
 
     def flank(r):                  # angle from the tooth centre to its flank at r
@@ -2918,6 +2919,39 @@ def _spur_gear(_teeth, _module, _width, _bore=0.0, _axis="z", _pa=20.0,
     g = g.moved(Pos(0, 0, -w / 2.0))
     if _bore and float(_bore) > 0:
         g = g - Cylinder(float(_bore) / 2.0, w)
+    return _gear_place(g, z, m, w, _pa, _axis, _phase, _at)
+
+
+def _ring_gear(_teeth, _module, _width, _rim=3.0, _axis="z", _pa=20.0,
+               _backlash=0.1, _phase=0.0, _at=None):
+    \"\"\"An INTERNAL involute gear (a ring): teeth pointing inward, the gear a
+    planetary set or a ring drive turns in. Its tooth SPACES are the teeth of an
+    external gear of the same module and count with addendum and dedendum
+    swapped (1.25m out, 1m in), so it is a cylinder minus that cutter; backlash
+    widens the spaces. Tooth 0 points to +X (before `_phase`), like _spur_gear,
+    and it carries the same `_noodle_gear` data plus `internal`.\"\"\"
+    import numpy as _np
+    z = int(round(float(_teeth)))
+    m, w = float(_module), float(_width)
+    if z < 12:
+        raise ValueError("a ring gear needs at least 12 teeth (got %d)" % z)
+    if m <= 0 or w <= 0:
+        raise ValueError("module and face width must be positive")
+    rim = float(_rim)
+    if rim <= 0:
+        raise ValueError("the rim (wall outside the tooth roots) must be positive")
+    ro = m * z / 2.0 + 1.25 * m + rim
+    pts = _gear_profile(z, m, float(_pa), -float(_backlash), _add=1.25, _ded=1.0)
+    cut = extrude(make_face(Polyline(*pts, close=True)), amount=w + 2)
+    cut = Rot(0, 0, 180.0 / z) * cut.moved(Pos(0, 0, -w / 2.0 - 1))
+    g = Cylinder(ro, w) - cut
+    return _gear_place(g, z, m, w, _pa, _axis, _phase, _at, internal=True)
+
+
+def _gear_place(g, z, m, w, _pa, _axis, _phase, _at, internal=False):
+    \"\"\"Phase, axis and `at` for a gear built about +Z at the origin, and the
+    `_noodle_gear` data a Mechanism reads.\"\"\"
+    import numpy as _np
     if float(_phase):
         g = Rot(0, 0, float(_phase)) * g
     ax = str(_axis).lower()
@@ -2938,21 +2972,68 @@ def _spur_gear(_teeth, _module, _width, _bore=0.0, _axis="z", _pa=20.0,
                       "axis": [float(v) for v in R @ _np.array([0, 0, 1.0])],
                       "xref": [float(v) for v in xref],
                       "loc": _loc_mat(g).tolist()}
+    if internal:
+        g._noodle_gear["internal"] = True
+    return g
+
+
+def _rack(_teeth, _module, _width, _height=5.0, _pa=20.0, _backlash=0.1, _at=None):
+    \"\"\"A straight rack: `_teeth` teeth along +X, pointing +Y, face width along
+    Z centred on `_at` — the start of the rack ON THE PITCH LINE. A pinion with
+    its axis on Z meshes on top of it with its centre m·z/2 above that line.
+    Straight flanks at the pressure angle (the involute of an infinite gear),
+    tooth thickness πm/2 − backlash on the pitch line. Place it elsewhere with
+    Move / Rotate: the data rides on the location, as on a spur gear.\"\"\"
+    import numpy as _np
+    n = int(round(float(_teeth)))
+    m, w, H = float(_module), float(_width), float(_height)
+    if n < 1:
+        raise ValueError("a rack needs at least one tooth")
+    if m <= 0 or w <= 0 or H <= 0:
+        raise ValueError("module, face width and height must be positive")
+    p_ = math.pi * m
+    ta = math.tan(math.radians(float(_pa)))
+    half = (p_ / 2.0 - float(_backlash)) / 2.0
+    if half - m * ta <= 0.02 * m:
+        raise ValueError("backlash %.2f leaves no tooth tip at module %g"
+                         % (float(_backlash), m))
+    yr, yt = -1.25 * m, m
+    pts = [(0.0, yr - H), (0.0, yr)]
+    for k in range(n):
+        c = (k + 0.5) * p_
+        pts += [(c - half - 1.25 * m * ta, yr), (c - half + m * ta, yt),
+                (c + half - m * ta, yt), (c + half + 1.25 * m * ta, yr)]
+    pts += [(n * p_, yr), (n * p_, yr - H)]
+    g = extrude(make_face(Polyline(*pts, close=True)), amount=w)
+    g = g.moved(Pos(0, 0, -w / 2.0))
+    q = _pt(_at)
+    o = _np.zeros(3) if q is None else _np.array([q.X, q.Y, q.Z], dtype=float)
+    if q is not None:
+        g = Pos(q.X, q.Y, q.Z) * g
+    g._noodle_gear = {"rack": True, "z": n, "m": m, "width": w, "pa": float(_pa),
+                      "center": (o + [p_ / 2.0, 0, 0]).tolist(),
+                      "dir": [1.0, 0.0, 0.0], "normal": [0.0, 1.0, 0.0],
+                      "axis": [0.0, 0.0, 1.0], "length": n * p_,
+                      "loc": _loc_mat(g).tolist()}
     return g
 
 
 def _gear_now(_shape):
-    \"\"\"A shape's gear data in WORLD coordinates as it is now, or None.\"\"\"
+    \"\"\"A shape's gear data in WORLD coordinates as it is now, or None. On a
+    rack `center` is the centre of tooth 0 ON THE PITCH LINE, `dir` runs along
+    the rack, `normal` is where the teeth point and `axis` the face width.\"\"\"
     import numpy as _np
     meta = getattr(_shape, "_noodle_gear", None)
     if not meta:
         return None
     D = _loc_mat(_shape) @ _np.linalg.inv(_np.asarray(meta["loc"], dtype=float))
-    c = D[:3, :3] @ _np.asarray(meta["center"]) + D[:3, 3]
-    a = D[:3, :3] @ _np.asarray(meta["axis"])
-    x = D[:3, :3] @ _np.asarray(meta["xref"])
-    return {"z": meta["z"], "m": meta["m"], "width": meta["width"],
-            "center": c, "axis": a / _np.linalg.norm(a), "xref": x / _np.linalg.norm(x)}
+    out = {k: v for k, v in meta.items() if k != "loc"}
+    out["center"] = D[:3, :3] @ _np.asarray(meta["center"]) + D[:3, 3]
+    for key in ("axis", "xref", "dir", "normal"):
+        if key in meta:
+            v = D[:3, :3] @ _np.asarray(meta[key])
+            out[key] = v / _np.linalg.norm(v)
+    return out
 
 
 def _keyframes(_keys="0:0, 1:360", _times=None, _values=None, _interp="linear"):
@@ -3077,7 +3158,8 @@ def _joint(_shapes, _pivot=None, _turn=None, _slide=None, _follows=None,
     elif ax in ("x", "y", "z"):
         n = _np.eye(3)[{"x": 0, "y": 1, "z": 2}[ax]]
     elif gears:
-        n = gears[0][1]["axis"]
+        g0 = gears[0][1]
+        n = g0["dir"] if g0.get("rack") else g0["axis"]
     else:
         n = _np.array([0.0, 0.0, 1.0])
     p = _pt(_pivot)
@@ -3094,7 +3176,21 @@ def _joint(_shapes, _pivot=None, _turn=None, _slide=None, _follows=None,
         piv = 0.5 * (lo + hi)
     n = _np.asarray(n, dtype=float) / _np.linalg.norm(n)
     name = str(_name or _id or "joint")
+    kind_ = str(_kind or "free").lower()
     for k, g in gears:
+        if g.get("rack"):
+            # a rack moves by SLIDING along its teeth: on a fixed joint it is the
+            # track a pinion rolls on, on a slide it must slide along itself
+            if kind_ in ("revolute", "screw"):
+                raise ValueError("%s: rack %d is on a %s joint — a rack slides. Use "
+                                 "kind prismatic (axis along the rack) or fixed"
+                                 % (str(_name or _id or "joint"), k + 1, kind_))
+            if kind_ != "fixed" and abs(float(_np.dot(g["dir"], n))) < 1 - 1e-3:
+                raise ValueError("%s: rack %d runs along %s but the joint slides along "
+                                 "%s — set the joint's axis/direction along the rack"
+                                 % (str(_name or _id or "joint"), k + 1,
+                                    _np.round(g["dir"], 3).tolist(), _np.round(n, 3).tolist()))
+            continue
         off = g["center"] - piv
         if (_np.linalg.norm(_np.cross(g["axis"], n)) > 1e-3
                 or _np.linalg.norm(off - _np.dot(off, n) * n) > 1e-3):
@@ -3929,18 +4025,61 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
 
     # gear pairs that could ever mesh: same module, different bodies ------------
     gears = [(k, g) for k in range(nb) for g in J[k]["gears"]]
+    def _meshable(ga, gb):
+        \"\"\"Which pairs of teeth can ever work together: a pinion with a pinion,
+        a ring or a rack — never two rings, two racks, nor a ring and a rack.\"\"\"
+        odd = [g for g in (ga, gb) if g.get("internal") or g.get("rack")]
+        return len(odd) < 2
     cand = [(gears[a], gears[b]) for a in range(len(gears))
             for b in range(a + 1, len(gears))
             if gears[a][0] != gears[b][0]
-            and abs(gears[a][1]["m"] - gears[b][1]["m"]) < 1e-9]
+            and abs(gears[a][1]["m"] - gears[b][1]["m"]) < 1e-9
+            and _meshable(gears[a][1], gears[b][1])]
 
     def gstate(k, g, PO):
+        \"\"\"World (centre, axis, tooth direction) — on a rack: (tooth-0 centre on
+        the pitch line, face axis, direction along the rack).\"\"\"
         R, tt = PO[k]
-        return R @ g["center"] + tt, R @ g["axis"], R @ g["xref"]
+        return (R @ g["center"] + tt, R @ g["axis"],
+                R @ (g["dir"] if g.get("rack") else g["xref"]))
+
+    def rack_pair(pa_, pb_, PO):
+        \"\"\"(pinion, rack) for a pinion–rack pair, else None.\"\"\"
+        if pb_[1].get("rack"):
+            return pa_, pb_
+        if pa_[1].get("rack"):
+            return pb_, pa_
+        return None
+
+    def rack_geom(pin, rk, PO):
+        (kp, gp), (kr, gr) = pin, rk
+        cp, n, xp = gstate(kp, gp, PO)
+        o, ar, dr = gstate(kr, gr, PO)
+        nr = PO[kr][0] @ _np.asarray(gr["normal"])
+        return cp, n, xp, o, ar, dr, nr
 
     def live_pairs(PO):
         out = []
         for (ka, ga), (kb, gb) in cand:
+            rp_ = rack_pair((ka, ga), (kb, gb), PO)
+            if rp_ is not None:
+                (kp, gp), (kr, gr) = rp_
+                cp, n, _xp, o, ar, dr, nr = rack_geom(*rp_, PO)
+                if _np.linalg.norm(_np.cross(n, ar)) > 1e-3:
+                    continue
+                v = cp - o
+                if abs(float(_np.dot(v, nr)) - gp["m"] * gp["z"] / 2.0) > max(0.05, 0.02 * gp["m"]):
+                    continue                    # not on the pitch line (or behind it)
+                x = float(_np.dot(v, dr))
+                pit = math.pi * gr["m"]
+                if x < -pit / 2.0 or x > gr["length"] - pit / 2.0:
+                    continue                    # off the end of the rack
+                along = float(_np.dot(v, ar))
+                lo = max(-gr["width"] / 2, along - gp["width"] / 2)
+                hi = min(gr["width"] / 2, along + gp["width"] / 2)
+                if hi - lo > 1e-6:
+                    out.append(((ka, ga), (kb, gb), min(1.0, (hi - lo) / min(gr["width"], gp["width"]))))
+                continue
             ca, na, _xa = gstate(ka, ga, PO)
             cb, nbx, _xb = gstate(kb, gb, PO)
             if _np.linalg.norm(_np.cross(na, nbx)) > 1e-3:
@@ -3948,7 +4087,12 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
             v = cb - ca
             along = float(_np.dot(v, na))
             perp = v - along * na
-            dist = ga["m"] * (ga["z"] + gb["z"]) / 2.0
+            if ga.get("internal") or gb.get("internal"):
+                if ga["z"] == gb["z"]:
+                    continue
+                dist = ga["m"] * abs(ga["z"] - gb["z"]) / 2.0   # the pinion runs INSIDE
+            else:
+                dist = ga["m"] * (ga["z"] + gb["z"]) / 2.0
             if abs(_np.linalg.norm(perp) - dist) > max(0.05, 0.02 * ga["m"]):
                 continue
             lo = max(-ga["width"] / 2, along - gb["width"] / 2)
@@ -3966,6 +4110,32 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         gear on a moving body too (a planet).\"\"\"
         (ks, gs), (kd, gd) = src, dst
         PO = poses(TH, S)
+        rp_ = rack_pair(src, dst, PO)
+        if rp_ is not None:
+            # phases AT THE PITCH POINT, in fractions of a pitch: the pinion's
+            # (0 = a tooth centred there, counted the way it turns), the rack's
+            # (0 = tooth 0's centre, counted along the rack). Interleaved teeth
+            # = u_r ± u_p = 1/2, the sign set by which way the pinion's pitch
+            # surface runs along the rack (sg_r).
+            (kp, gp), (kr, gr) = rp_
+            cp, n, xp, o, _ar, dr, nr = rack_geom(*rp_, PO)
+            e1, e2 = basis(n)
+            zp, mp = gp["z"], gr["m"]
+            u_p = (ang(-nr, e1, e2) - ang(xp, e1, e2)) * zp / (2 * math.pi)
+            P = cp - float(_np.dot(cp - o, nr)) * nr
+            u_r = float(_np.dot(P - o, dr)) / (math.pi * mp)
+            sg_r = 1.0 if float(_np.dot(_np.cross(n, nr), dr)) > 0 else -1.0
+            if kd == kr and gd is gr:
+                # the rack moves: +D mm along dr lowers u_r by D/(pi m)
+                err = u_r - (0.5 - sg_r * u_p)
+                err -= round(err)
+                return err * math.pi * mp, math.pi * mp
+            # the pinion turns: +delta about n lowers u_p by delta z/(2 pi)
+            err = u_p - sg_r * (0.5 - u_r)
+            err -= round(err)
+            Rp = PO[PAR[kd]][0] if PAR[kd] >= 0 else _np.eye(3)
+            sg = 1.0 if _np.dot(Rp @ N[kd], n) > 0 else -1.0
+            return err * 2 * math.pi / zp * sg, 2 * math.pi / zp
         cs, ns, xs = gstate(ks, gs, PO)
         cd, _nd, xd = gstate(kd, gd, PO)
         e1, e2 = basis(ns)
@@ -3973,7 +4143,12 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         perp = v - _np.dot(v, ns) * ns
         phi = ang(perp, e1, e2)
         ps, pd = ang(xs, e1, e2), ang(xd, e1, e2)
-        tgt = phi + math.pi + math.pi / gd["z"] - (gs["z"] / gd["z"]) * (ps - phi)
+        if gd.get("internal"):        # pinion -> its ring: same sense, pitch point beyond the pinion
+            tgt = phi + math.pi - (gs["z"] / gd["z"]) * (phi + math.pi - ps) - math.pi / gd["z"]
+        elif gs.get("internal"):      # ring -> a pinion inside it
+            tgt = phi - (gs["z"] / gd["z"]) * (phi - ps) - math.pi / gd["z"]
+        else:
+            tgt = phi + math.pi + math.pi / gd["z"] - (gs["z"] / gd["z"]) * (ps - phi)
         Rp = PO[PAR[kd]][0] if PAR[kd] >= 0 else _np.eye(3)
         sg = 1.0 if _np.dot(Rp @ N[kd], ns) > 0 else -1.0
         pitch = 2 * math.pi / gd["z"]
@@ -4014,11 +4189,42 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 else:
                     src, dst, fr, key = e[1], e[2], e[3], e[4]
                     j = dst[0]
-                    if j in LAWT and j not in done:
-                        continue                   # its law decides it
+                    if src[1].get("rack") and i in rack_free and i not in gslide:
+                        continue                   # its slide is not decided yet
+                    if dst[1].get("rack"):
+                        # a rack answers with its SLIDE (mm along it -> along its joint)
+                        d, pitch = gear_delta(src, dst, TH, S)
+                        if j not in rack_free or j in gslide:
+                            if key not in engaging and abs(d) > MESH_TOL:
+                                conflicts.setdefault((J[i]["name"], J[j]["name"]), tau)
+                            continue
+                        PO_ = poses(TH, S)
+                        Rp = PO_[PAR[j]][0] if PAR[j] >= 0 else _np.eye(3)
+                        dr = PO_[j][0] @ _np.asarray(dst[1]["dir"])
+                        c = float(_np.dot(Rp @ N[j], dr))
+                        if abs(c) < 1e-6:
+                            continue
+                        if key in new and abs(d) > 1e-6 and not first:
+                            events.append((tau, J[i]["name"], J[j]["name"],
+                                           math.degrees(d / (src[1]["m"] * src[1]["z"] / 2.0))))
+                            if str(_engage) == "clash":
+                                engaging[key] = -d
+                        if key in engaging:
+                            err = engaging[key]
+                            S[j] = S[j] + (d + err * (1.0 - fr)) / c
+                            if fr >= 1.0:
+                                engaging.pop(key)
+                        else:
+                            S[j] = S[j] + d / c
+                        gslide.add(j)
+                        queue.append(j)
+                        continue
                     d, pitch = gear_delta(src, dst, TH, S)
                     if j in done:
-                        if key not in engaging and abs(d) > 1e-6:
+                        # a disagreement is measured AT THE TEETH: a micron on the
+                        # pitch circle, not 1e-6 rad — planets placed by rounded
+                        # coordinates are off by that much and are not a locked train
+                        if key not in engaging and abs(d) * dst[1]["m"] * dst[1]["z"] / 2.0 > MESH_TOL:
                             conflicts.setdefault((J[i]["name"], J[j]["name"]), tau)
                         continue
                     if key in new and abs(d) > 1e-6 and not first:
@@ -4035,8 +4241,16 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                 done.add(j)
                 queue.append(j)
 
+    MESH_TOL = 1e-3                       # mm at the pitch circle
     loop_slide = {}                       # k -> the slide a loop solved last frame
     FOLD = {(F[0], F[1]) for F in FOL}
+    # a rack whose slide nothing else decides takes it from the pinion it meshes
+    # with; it keeps it from frame to frame (left alone, a rack stays put)
+    rack_free = {k for k in range(nb)
+                 if any(g.get("rack") for g in J[k]["gears"])
+                 and J[k]["kind"] in ("prismatic", "free") and slide_f[k] is None
+                 and (k, "slide") not in tgt_of and (k, "slide") not in FOLD}
+    gslide, rack_keep = set(), {}
 
     def close_loops(done, tau):
         \"\"\"Solve the free bodies tied to pins so every pin stays shut.\"\"\"
@@ -4052,7 +4266,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
                     # a slide nobody decides is an unknown too: the slider of a
                     # slider-crank, a pin running in a slot
                     if (J[k]["kind"] in ("prismatic", "free") and slide_f[k] is None
-                            and (k, "slide") not in tgt_of and (k, "slide") not in FOLD):
+                            and (k, "slide") not in tgt_of and (k, "slide") not in FOLD
+                            and k not in gslide):
                         US.add(k)
                     k = PAR[k]
         U, US = sorted(U), sorted(US)
@@ -4115,8 +4330,10 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
     def step(tau, first):
         nonlocal prev_keys
         tc = min(tau, T)
+        gslide.clear()
         for k in range(nb):
-            S[k] = clamp(k, "slide", float(slide_f[k](tc)), tau) if slide_f[k] else 0.0
+            S[k] = (clamp(k, "slide", float(slide_f[k](tc)), tau) if slide_f[k]
+                    else rack_keep.get(k, 0.0))
         for k in drivers:
             TH[k] = (math.radians(clamp(k, "turn", float(turn_f[k](tc)), tau))
                      if turn_f[k] else 0.0)
@@ -4177,6 +4394,8 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
         _n, rest_ = laws(final=True)      # sources nothing decided keep their value
         if rest_:
             propagate(rest_, pairs, done, new, first, tau)
+        for k in gslide:
+            rack_keep[k] = S[k]
         for F in FOL:                     # last: they read everyone's pose
             kk = follow(F, tau)
             if kk is not None and kk not in done:
@@ -4564,9 +4783,18 @@ def _mechanism(_joints, _t=1.0, _duration=0.0, _hold=0.0, _engage="clash",
             na = gstate(ka, ga, PO)[1]
             sa = 1.0 if _np.dot((PO[PAR[ka]][0] if PAR[ka] >= 0 else _np.eye(3)) @ N[ka], na) > 0 else -1.0
             sb = 1.0 if _np.dot((PO[PAR[kb]][0] if PAR[kb] >= 0 else _np.eye(3)) @ N[kb], na) > 0 else -1.0
-            lines.append("  %s (%dt) – %s (%dt)  ratio %+.4f%s"
-                         % (nm(ka), ga["z"], nm(kb), gb["z"], -ga["z"] / gb["z"] * sa * sb,
-                            "" if fr >= 1.0 else "  (entering, %d%%)" % round(100 * fr)))
+            tail = "" if fr >= 1.0 else "  (entering, %d%%)" % round(100 * fr)
+            if ga.get("rack") or gb.get("rack"):
+                gp_, gr_ = (gb, ga) if ga.get("rack") else (ga, gb)
+                lines.append("  %s (%dt) – %s (rack)  %.3f mm per turn%s"
+                             % (nm(ka if gp_ is ga else kb), gp_["z"],
+                                nm(kb if gp_ is ga else ka), math.pi * gp_["m"] * gp_["z"], tail))
+                continue
+            sgn = 1.0 if (ga.get("internal") or gb.get("internal")) else -1.0
+            lines.append("  %s (%dt%s) – %s (%dt%s)  ratio %+.4f%s"
+                         % (nm(ka), ga["z"], " ring" if ga.get("internal") else "",
+                            nm(kb), gb["z"], " ring" if gb.get("internal") else "",
+                            sgn * ga["z"] / gb["z"] * sa * sb, tail))
     elif cand:
         lines.append("in mesh at t: no gear pairs")
     lines.append("angles at t: " + ", ".join(

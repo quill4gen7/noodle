@@ -1,0 +1,630 @@
+{
+ "name": "planetary-rack",
+ "nodes": [
+  {
+   "id": "t",
+   "type": "NumberSlider",
+   "params": {
+    "value": 0.35,
+    "_ui": {
+     "value": {
+      "min": 0,
+      "max": 1,
+      "step": 0.005
+     }
+    }
+   },
+   "position": [
+    80.0,
+    150.0
+   ],
+   "parent": null,
+   "title": "Tempo"
+  },
+  {
+   "id": "ring",
+   "type": "RingGear",
+   "params": {
+    "module": 1.5,
+    "width": 6.0,
+    "axis": "z",
+    "backlash": 0.1,
+    "teeth": 39,
+    "rim": 3.0
+   },
+   "position": [
+    470.0,
+    1764.746917037999
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#8a8f98",
+   "title": "Corona 39"
+  },
+  {
+   "id": "sun",
+   "type": "SpurGear",
+   "params": {
+    "module": 1.5,
+    "width": 6.0,
+    "axis": "z",
+    "backlash": 0.1,
+    "teeth": 15,
+    "bore": 3.0
+   },
+   "position": [
+    470.0,
+    164.74691703799905
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#e9c46a",
+   "title": "Sole 15"
+  },
+  {
+   "id": "pp0",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 20.25,
+    "y": 0.0,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    1130.746917037999
+   ],
+   "parent": null
+  },
+  {
+   "id": "pl0",
+   "type": "SpurGear",
+   "params": {
+    "module": 1.5,
+    "width": 6.0,
+    "axis": "z",
+    "backlash": 0.1,
+    "teeth": 12,
+    "bore": 2.0
+   },
+   "position": [
+    800.0,
+    799.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#4cc9f0",
+   "title": "Satellite 1"
+  },
+  {
+   "id": "pp1",
+   "type": "ConstructPoint",
+   "params": {
+    "x": -10.125,
+    "y": 17.537,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    1447.746917037999
+   ],
+   "parent": null
+  },
+  {
+   "id": "pl1",
+   "type": "SpurGear",
+   "params": {
+    "module": 1.5,
+    "width": 6.0,
+    "axis": "z",
+    "backlash": 0.1,
+    "teeth": 12,
+    "bore": 2.0
+   },
+   "position": [
+    800.0,
+    1448.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#4cc9f0",
+   "title": "Satellite 2"
+  },
+  {
+   "id": "pp2",
+   "type": "ConstructPoint",
+   "params": {
+    "x": -10.125,
+    "y": -17.537,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    3304.443345609428
+   ],
+   "parent": null
+  },
+  {
+   "id": "pl2",
+   "type": "SpurGear",
+   "params": {
+    "module": 1.5,
+    "width": 6.0,
+    "axis": "z",
+    "backlash": 0.1,
+    "teeth": 12,
+    "bore": 2.0
+   },
+   "position": [
+    800.0,
+    3147.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#4cc9f0",
+   "title": "Satellite 3"
+  },
+  {
+   "id": "p_car",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 0,
+    "y": 0,
+    "z": -4.5
+   },
+   "position": [
+    470.0,
+    2413.746917037999
+   ],
+   "parent": null
+  },
+  {
+   "id": "car",
+   "type": "Cylinder",
+   "params": {
+    "radius": 24.25,
+    "height": 1.5
+   },
+   "position": [
+    800.0,
+    2734.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#c0504d",
+   "title": "Portatreno"
+  },
+  {
+   "id": "p_pin",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 0,
+    "y": 0,
+    "z": 10
+   },
+   "position": [
+    470.0,
+    813.7469170379991
+   ],
+   "parent": null
+  },
+  {
+   "id": "pin",
+   "type": "SpurGear",
+   "params": {
+    "module": 1.5,
+    "width": 6.0,
+    "axis": "z",
+    "backlash": 0.1,
+    "teeth": 12,
+    "bore": 3.0
+   },
+   "position": [
+    800.0,
+    150.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#e9c46a",
+   "title": "Pignone 12"
+  },
+  {
+   "id": "p_rack",
+   "type": "ConstructPoint",
+   "params": {
+    "x": -100,
+    "y": -9.0,
+    "z": 10
+   },
+   "position": [
+    470.0,
+    3917.3722213631545
+   ],
+   "parent": null
+  },
+  {
+   "id": "rack",
+   "type": "Rack",
+   "params": {
+    "teeth": 30,
+    "module": 1.5,
+    "width": 6.0,
+    "height": 4.0,
+    "backlash": 0.1
+   },
+   "position": [
+    800.0,
+    3796.0
+   ],
+   "parent": null,
+   "preview": false,
+   "color": "#2dd4a0",
+   "title": "Cremagliera"
+  },
+  {
+   "id": "o",
+   "type": "ConstructPoint",
+   "params": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+   },
+   "position": [
+    470.0,
+    2730.746917037999
+   ],
+   "parent": null,
+   "title": "Asse"
+  },
+  {
+   "id": "spin",
+   "type": "KeyframeMotion",
+   "params": {
+    "keys": "0:0, 4:120",
+    "interp": "smooth"
+   },
+   "position": [
+    470.0,
+    3047.746917037999
+   ],
+   "parent": null,
+   "title": "Manovella sul portatreno"
+  },
+  {
+   "id": "j_ring",
+   "type": "Joint",
+   "params": {
+    "kind": "fixed",
+    "axis": "z"
+   },
+   "position": [
+    800.0,
+    2097.0
+   ],
+   "parent": null,
+   "title": "Corona (ferma)"
+  },
+  {
+   "id": "j_car",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute",
+    "axis": "z"
+   },
+   "position": [
+    1100.0,
+    2369.0587149363364
+   ],
+   "parent": null,
+   "title": "Portatreno"
+  },
+  {
+   "id": "j_pl0",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute"
+   },
+   "position": [
+    1400.0,
+    1316.457534628862
+   ],
+   "parent": null,
+   "title": "Satellite 1"
+  },
+  {
+   "id": "j_pl1",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute"
+   },
+   "position": [
+    1400.0,
+    1953.457534628862
+   ],
+   "parent": null,
+   "title": "Satellite 2"
+  },
+  {
+   "id": "j_pl2",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute"
+   },
+   "position": [
+    1400.0,
+    2590.457534628862
+   ],
+   "parent": null,
+   "title": "Satellite 3"
+  },
+  {
+   "id": "j_sun",
+   "type": "Joint",
+   "params": {
+    "kind": "revolute"
+   },
+   "position": [
+    1100.0,
+    775.2538970729518
+   ],
+   "parent": null,
+   "title": "Sole + pignone"
+  },
+  {
+   "id": "j_rack",
+   "type": "Joint",
+   "params": {
+    "kind": "prismatic"
+   },
+   "position": [
+    1100.0,
+    3006.0587149363364
+   ],
+   "parent": null,
+   "title": "Cremagliera"
+  },
+  {
+   "id": "mech",
+   "type": "Mechanism",
+   "params": {
+    "t": 0.35,
+    "check": 120
+   },
+   "position": [
+    1700.0,
+    2028.5468508704569
+   ],
+   "parent": null,
+   "preview": true,
+   "title": "Epicicloidale + cremagliera"
+  },
+  {
+   "id": "rep",
+   "type": "Display",
+   "params": {},
+   "position": [
+    2016.8,
+    2197.546850870457
+   ],
+   "parent": null,
+   "title": "Report"
+  },
+  {
+   "id": "note",
+   "type": "Note",
+   "params": {
+    "text": "Epicicloidale + cremagliera (PLAN_MECHANISM.md, punto 7d)\n\nCorona interna (39 denti) ferma, il portatreno gira di 120°: i tre satelliti rotolano dentro la corona e fanno girare il sole a (1 + 39/15) = 3,6 volte il portatreno. Sullo stesso albero del sole c'è un pignone da 12 che spinge una cremagliera su un giunto prismatico: π·m·z = 56,5 mm per giro.\n\nNessun valore è scritto a mano: il Mechanism trova da solo le coppie (denti, interasse, facce) e la fase dei denti. Trascina Tempo e leggi il Report: rapporti, corsa, collisioni."
+   },
+   "position": [
+    470.0,
+    4234.3722213631545
+   ],
+   "parent": null,
+   "title": "Leggimi"
+  }
+ ],
+ "connections": [
+  {
+   "id": "l1",
+   "from_node": "pp0",
+   "from_socket": "point",
+   "to_node": "pl0",
+   "to_socket": "at"
+  },
+  {
+   "id": "l2",
+   "from_node": "pp1",
+   "from_socket": "point",
+   "to_node": "pl1",
+   "to_socket": "at"
+  },
+  {
+   "id": "l3",
+   "from_node": "pp2",
+   "from_socket": "point",
+   "to_node": "pl2",
+   "to_socket": "at"
+  },
+  {
+   "id": "l4",
+   "from_node": "ring",
+   "from_socket": "result",
+   "to_node": "j_ring",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l5",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_ring",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l6",
+   "from_node": "p_car",
+   "from_socket": "point",
+   "to_node": "car",
+   "to_socket": "origin"
+  },
+  {
+   "id": "l7",
+   "from_node": "car",
+   "from_socket": "result",
+   "to_node": "j_car",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l8",
+   "from_node": "o",
+   "from_socket": "point",
+   "to_node": "j_car",
+   "to_socket": "pivot"
+  },
+  {
+   "id": "l9",
+   "from_node": "spin",
+   "from_socket": "motion",
+   "to_node": "j_car",
+   "to_socket": "turn"
+  },
+  {
+   "id": "l10",
+   "from_node": "pl0",
+   "from_socket": "result",
+   "to_node": "j_pl0",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l11",
+   "from_node": "j_car",
+   "from_socket": "joint",
+   "to_node": "j_pl0",
+   "to_socket": "parent"
+  },
+  {
+   "id": "l12",
+   "from_node": "pl1",
+   "from_socket": "result",
+   "to_node": "j_pl1",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l13",
+   "from_node": "j_car",
+   "from_socket": "joint",
+   "to_node": "j_pl1",
+   "to_socket": "parent"
+  },
+  {
+   "id": "l14",
+   "from_node": "pl2",
+   "from_socket": "result",
+   "to_node": "j_pl2",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l15",
+   "from_node": "j_car",
+   "from_socket": "joint",
+   "to_node": "j_pl2",
+   "to_socket": "parent"
+  },
+  {
+   "id": "l16",
+   "from_node": "p_pin",
+   "from_socket": "point",
+   "to_node": "pin",
+   "to_socket": "at"
+  },
+  {
+   "id": "l17",
+   "from_node": "sun",
+   "from_socket": "result",
+   "to_node": "j_sun",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l18",
+   "from_node": "pin",
+   "from_socket": "result",
+   "to_node": "j_sun",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l19",
+   "from_node": "p_rack",
+   "from_socket": "point",
+   "to_node": "rack",
+   "to_socket": "at"
+  },
+  {
+   "id": "l20",
+   "from_node": "rack",
+   "from_socket": "result",
+   "to_node": "j_rack",
+   "to_socket": "shape"
+  },
+  {
+   "id": "l21",
+   "from_node": "j_ring",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l22",
+   "from_node": "j_car",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l23",
+   "from_node": "j_pl0",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l24",
+   "from_node": "j_pl1",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l25",
+   "from_node": "j_pl2",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l26",
+   "from_node": "j_sun",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l27",
+   "from_node": "j_rack",
+   "from_socket": "joint",
+   "to_node": "mech",
+   "to_socket": "joints"
+  },
+  {
+   "id": "l28",
+   "from_node": "t",
+   "from_socket": "result",
+   "to_node": "mech",
+   "to_socket": "t"
+  },
+  {
+   "id": "l29",
+   "from_node": "mech",
+   "from_socket": "report",
+   "to_node": "rep",
+   "to_socket": "value"
+  }
+ ]
+}

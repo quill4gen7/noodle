@@ -2313,6 +2313,60 @@ register(NodeDef("SpurGear", "mechanism", "Spur Gear",
                 "to put two gears on one shaft, wire them both into the same Joint "
                 "instead of fusing them."))
 
+register(NodeDef("RingGear", "mechanism", "Ring Gear",
+    aliases=["corona", "corona dentata", "ingranaggio interno", "internal gear",
+             "annulus", "planetary", "epicicloidale", "ring"],
+    inputs=[Socket("at", WIRE_VECTOR, required=False)]
+           + _pin("teeth", "module", "width"),
+    params=[_i("teeth", 48, 12, 400, label="teeth", soft_max=120),
+            _f("module", 2.0, 0.2, 20.0, step=0.1, label="module (mm)"),
+            _f("width", 8.0, 0.5, 200.0, step=0.5, label="face width (mm)",
+               soft_max=50),
+            _f("rim", 3.0, 0.4, 100.0, step=0.5, label="rim outside the roots (mm)",
+               soft_max=20),
+            _choice("axis", "z", ["x", "y", "z"], label="axis"),
+            _f("pressure_angle", 20.0, 14.5, 30.0, step=0.5,
+               label="pressure angle (°)"),
+            _f("backlash", 0.1, 0.0, 1.0, step=0.01, label="backlash (mm)"),
+            _f("phase", 0.0, -180.0, 180.0, step=0.5, label="phase (°)")],
+    outputs=_geo(),
+    code_template={"algebra": "_ring_gear({teeth}, {module}, {width}, {rim}, "
+                              "{axis}, {pressure_angle}, {backlash}, {phase}, {at})"},
+    description="An INTERNAL involute gear — a ring with its teeth pointing "
+                "inward, the outer member of a planetary set. A Spur Gear meshes "
+                "INSIDE it when their axes are parallel and the centres are "
+                "m·(ring − pinion)/2 apart; the two turn the SAME way, at ring/pinion. "
+                "Put a sun in the middle and planets between (sun + 2·planet = ring "
+                "teeth) and a Mechanism solves the set. Keep ring − pinion ≥ 10 teeth, "
+                "or the tips foul — the contact check will show where. Inner (tip) "
+                "Ø = m·(teeth − 2); outer Ø = m·(teeth + 2.5) + 2·rim."))
+
+register(NodeDef("Rack", "mechanism", "Rack",
+    aliases=["cremagliera", "rack and pinion", "pignone e cremagliera",
+             "dentiera", "linear gear"],
+    inputs=[Socket("at", WIRE_VECTOR, required=False)]
+           + _pin("teeth", "module", "width"),
+    params=[_i("teeth", 20, 1, 1000, label="teeth", soft_max=100),
+            _f("module", 2.0, 0.2, 20.0, step=0.1, label="module (mm)"),
+            _f("width", 8.0, 0.5, 200.0, step=0.5, label="face width (mm)",
+               soft_max=50),
+            _f("height", 5.0, 0.5, 200.0, step=0.5, label="body below the roots (mm)",
+               soft_max=50),
+            _f("pressure_angle", 20.0, 14.5, 30.0, step=0.5,
+               label="pressure angle (°)"),
+            _f("backlash", 0.1, 0.0, 1.0, step=0.01, label="backlash (mm)")],
+    outputs=_geo(),
+    code_template={"algebra": "_rack({teeth}, {module}, {width}, {height}, "
+                              "{pressure_angle}, {backlash}, {at})"},
+    description="A straight rack: `teeth` teeth along +X pointing +Y, face width "
+                "on Z centred on `at`, which is where the rack STARTS on its pitch "
+                "line (length = π·module·teeth). A Spur Gear on Z with its centre "
+                "m·z/2 above that line meshes with it: put the rack on a prismatic "
+                "Joint along X and turning the pinion slides it π·m·z mm per turn "
+                "(or slide it and the pinion turns); on a fixed Joint it is a track "
+                "that a pinion on a sliding carriage rolls along. Move / Rotate keep "
+                "the tooth data, as on a spur gear."))
+
 register(NodeDef("KeyframeMotion", "mechanism", "Keyframes",
     aliases=["keyframe", "keyframes", "chiavi", "profilo di moto", "cam profile",
              "motion profile", "timeline", "sequenza", "programma"],

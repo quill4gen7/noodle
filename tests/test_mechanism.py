@@ -741,3 +741,107 @@ def test_a_driven_slide_is_not_an_unknown():
         assert x - x0 == pytest.approx(tr["slide"][k][i], abs=1e-6)
     assert tr["turn"][c][-1] < -10                    # it really turned
     assert not tr["open"]
+
+
+# --- point 7d: rack and pinion, internal (ring) gears ------------------------------
+def rack(n, m=2.0, width=8.0, start=(0, 0, 0)):
+    """Stand-in for _rack's data: along +X, teeth +Y, face width on Z,
+    `center` = tooth 0's centre on the pitch line."""
+    return _Shape({"rack": True, "z": n, "m": m, "width": width, "pa": 20.0,
+                   "center": [start[0] + math.pi * m / 2, start[1], start[2]],
+                   "dir": [1.0, 0, 0], "normal": [0, 1.0, 0], "axis": [0, 0, 1.0],
+                   "length": n * math.pi * m, "loc": np.eye(4).tolist()})
+
+
+def ring(z, m=2.0, width=8.0, center=(0, 0, 0)):
+    g = gear(z, m, width, center)
+    g._noodle_gear["internal"] = True
+    return g
+
+
+def test_a_pinion_drives_a_rack_by_its_pitch_circle():
+    zp, m = 16, 2.0
+    pin = joint([gear(zp, m, center=(30, m * zp / 2, 0))], "pinion",
+                _kind="revolute", _turn=turns("0:0, 1:90, 2:-45"))
+    rk = joint([rack(30, m)], "rack", _kind="prismatic")
+    tr = solve([pin, rk], t=1.0)["trace"]
+    k, p = tr["names"].index("rack"), tr["names"].index("pinion")
+    s0 = tr["slide"][k][0]
+    assert abs(s0) <= math.pi * m / 2 + 1e-9          # only a phase fix at rest
+    for i in range(len(tr["times"])):                 # ccw about +Z on top = rack runs +X
+        th = math.radians(tr["turn"][p][i])
+        assert tr["slide"][k][i] - s0 == pytest.approx(m * zp / 2 * th, abs=1e-9)
+
+
+def test_rack_and_pinion_teeth_interleave():
+    """At every frame the pitch point sits on a pinion tooth's centre exactly
+    when it sits on a rack SPACE's centre: phases add to a half pitch."""
+    zp, m = 12, 1.5
+    pin = joint([gear(zp, m, center=(100, m * zp / 2, 0), xref=(0, -1, 0))], "pinion",
+                _kind="revolute", _turn=turns("0:0, 1:-250"))
+    rk = joint([rack(40, m)], "rack", _kind="prismatic")
+    tr = solve([pin, rk])["trace"]
+    k, p = tr["names"].index("rack"), tr["names"].index("pinion")
+    assert tr["slide"][k][-1] == pytest.approx(tr["slide"][k][0] - 9 * math.radians(250))
+    for i in range(0, len(tr["times"]), 6):
+        th = math.radians(tr["turn"][p][i])
+        u_p = (-math.pi / 2 - (-math.pi / 2 + th)) * zp / (2 * math.pi)
+        u_r = (100 - tr["slide"][k][i] - math.pi * m / 2) / (math.pi * m)
+        frac = (u_r - u_p) % 1.0          # sg_r = -1 here: cross(z, y)·x = -1
+        assert frac == pytest.approx(0.5, abs=1e-9)
+
+
+def test_a_rack_drives_its_pinion_and_a_carriage_rolls_on_a_fixed_rack():
+    zp, m = 20, 2.0
+    r = m * zp / 2
+    rk = joint([rack(30, m)], "rack", _kind="prismatic", _slide=turns("0:0, 1:40"))
+    pin = joint([gear(zp, m, center=(40, r, 0))], "pinion", _kind="revolute")
+    tr = solve([rk, pin])["trace"]
+    p = tr["names"].index("pinion")
+    assert at(tr, "pinion", 1.0) - at(tr, "pinion", 0.0) == pytest.approx(
+        math.degrees(40 / r), abs=1e-6)
+    # the other way round: the rack is the track, the pinion rides a carriage
+    track = joint([rack(30, m)], "track", _kind="fixed", _axis="x", _pivot=(0, 0, 0))
+    cart = joint([_Shape()], "cart", _kind="prismatic", _axis="x", _pivot=(40, r, 0),
+                 _slide=turns("0:0, 1:-25"))
+    wheel = joint([gear(zp, m, center=(40, r, 0))], "wheel", _kind="revolute",
+                  _parent=cart)
+    tr = solve([track, cart, wheel])["trace"]
+    assert at(tr, "wheel", 1.0) - at(tr, "wheel", 0.0) == pytest.approx(
+        math.degrees(-25 / r) * -1, abs=1e-6)          # rolling left = turning ccw
+    assert not tr["conflicts"]
+
+
+def test_a_rack_on_a_turning_joint_or_off_its_slide_is_an_error():
+    with pytest.raises(ValueError, match="a rack slides"):
+        joint([rack(10)], "r", _kind="revolute", _axis="z", _pivot=(0, 0, 0))
+    with pytest.raises(ValueError, match="along the rack"):
+        joint([rack(10)], "r", _kind="prismatic", _axis="y", _pivot=(0, 0, 0))
+
+
+def test_a_pinion_inside_a_ring_turns_the_same_way():
+    zr, zp, m = 48, 16, 1.5
+    ringj = joint([ring(zr, m)], "ring", _kind="revolute", _turn=turns("0:0, 1:60"))
+    pin = joint([gear(zp, m, center=(m * (zr - zp) / 2, 0, 0))], "pinion", _kind="revolute")
+    tr = solve([ringj, pin])["trace"]
+    assert at(tr, "pinion", 1.0) - at(tr, "pinion", 0.0) == pytest.approx(60 * zr / zp, abs=1e-6)
+
+
+def test_a_planetary_set_has_the_textbook_ratio():
+    """Ring fixed, carrier driven, planets on it, the sun free: the sun runs at
+    (1 + Zr/Zs) times the carrier — Willis, the whole of planetary gearing."""
+    zs, zp, m = 18, 15, 2.0
+    zr = zs + 2 * zp
+    a = m * (zs + zp) / 2
+    ringj = joint([ring(zr, m)], "ring", _kind="fixed", _axis="z", _pivot=(0, 0, 0))
+    carrier = joint([_Shape()], "carrier", _kind="revolute", _axis="z", _pivot=(0, 0, 0),
+                    _turn=turns("0:0, 1:40"))
+    planet = joint([gear(zp, m, center=(a, 0, 0))], "planet", _kind="revolute",
+                   _parent=carrier)
+    sun = joint([gear(zs, m)], "sun", _kind="revolute")
+    tr = solve([ringj, carrier, planet, sun])["trace"]
+    k = tr["names"].index("sun")
+    for i in range(1, len(tr["times"]), 9):
+        c = tr["turn"][tr["names"].index("carrier")][i]
+        assert tr["turn"][k][i] - tr["turn"][k][0] == pytest.approx(c * (1 + zr / zs), abs=1e-6)
+    assert "ring" in solve([ringj, carrier, planet, sun])["report"]

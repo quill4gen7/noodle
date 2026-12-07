@@ -397,3 +397,67 @@ def test_a_still_body_is_a_static_node():
     G["_export_glb_anim"]([Box(2, 2, 2)], p)
     doc, _ = _read_glb(p)
     assert "animations" not in doc and len(doc["nodes"]) == 2
+
+
+# --- point 7d: the real teeth of a rack and of a ring --------------------------
+def test_the_rack_profile_has_the_area_its_teeth_say():
+    n, m, w, H = 6, 2.0, 5.0, 4.0
+    r = G["_rack"](n, m, w, H, 20.0, 0.1, None)
+    half = (math.pi * m / 2 - 0.1) / 2
+    area = n * math.pi * m * H + n * 2.25 * m * (2 * half + 0.25 * m * math.tan(math.radians(20)))
+    assert r.volume == pytest.approx(area * w, rel=1e-6)
+    assert r._noodle_gear["length"] == pytest.approx(n * math.pi * m)
+
+
+def test_the_ring_has_a_tooth_on_x_and_a_space_half_a_pitch_on():
+    z, m = 40, 2.0
+    rg = G["_ring_gear"](z, m, 6.0, 3.0, "z", 20.0, 0.1, 0.0, None)
+    r = m * z / 2 - 0.5 * m                       # between the tip and the pitch circle
+    a = math.pi / z
+    assert rg.is_inside(V(r, 0, 0))
+    assert not rg.is_inside(V(r * math.cos(a), r * math.sin(a), 0))
+    assert rg._noodle_gear["internal"]
+
+
+def _no_clash(out):
+    tr = out["trace"]
+    assert not tr["counted"], out["report"]
+    assert not tr["collisions"], out["report"]
+
+
+def test_a_real_pinion_runs_along_a_real_rack_without_touching():
+    m, zp = 2.0, 14
+    pin = G["_spur_gear"](zp, m, 6.0, 4.0, "z", 20.0, 0.1, 7.0, V(40, m * zp / 2, 0))
+    rk = G["_rack"](30, m, 6.0, 4.0, 20.0, 0.1, V(0, 0, 0))
+    jp = G["_joint"]([pin], _kind="revolute", _turn=G["_keyframes"]("0:0, 1:-300"),
+                     _id="p", _name="pinion")
+    jr = G["_joint"]([rk], _kind="prismatic", _id="r", _name="rack")
+    out = G["_mechanism"]([jp, jr], 1.0, 0.0, 0.0, "clash", 90)
+    _no_clash(out)
+    s = out["trace"]["slide"][1]
+    assert s[-1] - s[0] == pytest.approx(-m * zp / 2 * math.radians(300), abs=1e-6)
+    assert "mm per turn" in out["report"]
+
+
+def test_a_real_planetary_set_runs_without_touching():
+    m, zs, zp = 1.5, 15, 12
+    zr = zs + 2 * zp
+    a = m * (zs + zp) / 2
+    ring = G["_ring_gear"](zr, m, 6.0, 3.0, "z", 20.0, 0.1, 0.0, None)
+    sun = G["_spur_gear"](zs, m, 6.0, 3.0, "z", 20.0, 0.1, 0.0, None)
+    planets = [G["_spur_gear"](zp, m, 6.0, 2.0, "z", 20.0, 0.1, 0.0,
+                               V(a * math.cos(t), a * math.sin(t), 0))
+               for t in (0, 2 * math.pi / 3, 4 * math.pi / 3)]
+    jr = G["_joint"]([ring], _kind="fixed", _id="ring", _name="ring")
+    car = Pos(0, 0, 5) * Cyl(3, 1)
+    jc = G["_joint"]([car], _kind="revolute", _axis="z", _pivot=V(0, 0, 0),
+                     _turn=G["_keyframes"]("0:0, 1:120"), _id="c", _name="carrier")
+    jps = [G["_joint"]([p], _kind="revolute", _parent=jc, _id="p%d" % i, _name="planet%d" % i)
+           for i, p in enumerate(planets)]
+    js = G["_joint"]([sun], _kind="revolute", _id="s", _name="sun")
+    out = G["_mechanism"]([jr, jc, *jps, js], 1.0, 0.0, 0.0, "clash", 60)
+    _no_clash(out)
+    tr = out["trace"]
+    k = tr["names"].index("sun")
+    assert tr["turn"][k][-1] - tr["turn"][k][0] == pytest.approx(120 * (1 + zr / zs), abs=1e-6)
+    assert not tr["conflicts"], out["report"]
