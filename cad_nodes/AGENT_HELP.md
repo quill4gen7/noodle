@@ -71,6 +71,9 @@ More detail on demand — `cad_help(topic=...)` / `GET /api/agent/help?topic=...
    colour) — to show what is INSIDE a part, put the envelope in `ghost` (or
    `glass`) and leave the inner piece opaque or `emissive`. Never glass inside
    glass, nor a ghost inside glass: neither shows. Combine with `&`.
+   `cad_snapshot(..., vista="clean,light,none")` (or `#vista=` by hand) opens
+   it in that 👁 Vista — style/background/floor tokens as in topic
+   `screenshots`; the user can switch it back, and the gen is not changed.
    **Label what you show**: `cad_tag_gen(graph, gen, tags=[{text, node,
    at?, color?}])` — or `cad_snapshot(..., tags=[...])` in one go — pins
    plates like «coperchio v2», «foro M8 qui», «parete 2 mm» to the pieces
@@ -260,10 +263,10 @@ section is slow, or where a run fails (`run=True` → `failed_in`).
 | `GET /api/library` | every project's exports/assets; each export carries `source` from `exports/index.jsonl`: which node / button / bundle wrote it, and `fresh` = graph unchanged since |
 | `POST /api/graph/{name}/import` (multipart `file`) | upload STEP/STL/SVG/DXF **and** add its Import node |
 | `POST /api/graph/{name}/asset` (multipart `file`) · `GET .../assets` | upload into `assets/` without a node · list them |
-| `GET /api/graph/{name}/screenshot?view=&node=&…` | **PNG of the viewport** (`cad_screenshot`) |
+| `GET /api/graph/{name}/screenshot?view=&node=&vista=&…` | **PNG of the viewport** (`cad_screenshot`) |
 | `GET /api/graph/{name}/lens?axis=&positions=&n=&path=&node=&…` | **lens**: perspective + cut planes + section contours + 2D sections, one PNG (`cad_lens`); `format=json` → {meta, png_base64} |
 | `GET /api/graph/{name}/views_sheet?angles=az:el;…&cut_axis=&cut_pos=` | many camera angles on one PNG with camera data + XYZ triad (`cad_views`) |
-| `POST /api/graph/{name}/snapshot?label=&run=` · `GET .../gens` | freeze a generation → `{gen, url}` for the read-only viewer (`cad_snapshot`, `cad_list_gens`) — send the user the `url` |
+| `POST /api/graph/{name}/snapshot?label=&run=&vista=` · `GET .../gens` | freeze a generation → `{gen, url}` for the read-only viewer (`cad_snapshot`, `cad_list_gens`) — send the user the `url` |
 | `GET /api/gens/recent?limit=&project=` · page `/views` | generations of every project, newest first, with `ref` (`graph/gN`), `seen` and `last_seen` = the one the user opened last (`cad_recent_gens`) |
 | `POST /api/graph/{name}/gens/{gen}/measures` body `{measures, replace?}` · `GET` same | dimensions drawn on a generation, coloured by status (`cad_measure_gen`) |
 | `GET /api/notes?project=&gen=&done=&points=` · `GET .../gens/{gen}/notes/{id}.jpg[?view=k]` · `PATCH .../gens/{gen}/notes/{id}` body `{done, reply}` | what the user DREW on a generation in the viewer (`cad_notes`, `cad_note_image`, `cad_note_done`) |
@@ -432,11 +435,17 @@ what the user sees — materials, glass, glow and all.
 | `hq` | `0` turns off the high-quality path (glass/bloom): use it when a scene with several glass bodies times out |
 | `chrome` | `1` keeps the legend/stat overlays (default: geometry only) |
 | `run` | `0` reuses what is already rendered — cheap for extra angles (~1s vs ~10s). An edited graph is always re-run, so you never get the picture from before your edit |
+| `vista` | how the part is LOOKED AT (👁 Vista), comma-separated tokens in any order — e.g. `clean,light,none` (flat colours + edges, light background, no floor: the picture to send someone). Background `dark` `light` `studio` · floor `grid` `shadow` `none` · `under` (floor at the part's lowest point) / `z0` · `axes` / `noaxes` · `head` / `nohead` (light from the camera) · style `real` `clean` `clay` `xray` `wire` · `edges` / `noedges`. Empty (default) = the editor's own look: grid at Z=0, axes, origin. Any vista starts from the /view look (adaptive grid under the part, no axes) and changes only what you name. Each shot sets its own — the next shot without `vista` is back to the editor look. An unknown token is a `400` listing the valid ones |
 
 Headers: `X-Noodle-Ran` (whether it re-executed) and `X-Noodle-Size-Mm` (the
 framed bounds). Failures are never a 200: `400` for a bad argument or a node
 with nothing to draw (a slider), `502` when the capture itself failed (with
 the reason), `503` when the browser is missing from the deployment.
+
+A shot for YOUR eyes is fine as is; a picture the USER will look at (or that
+goes in a doc) reads better with `vista=clean,light,none` — or `clay,shadow`
+to judge the form alone. The same tokens on `cad_snapshot(..., vista=…)` put
+`#vista=…` on the link, so the user opens it already in that look.
 
 Habits that pay: take **two angles** when a shape is ambiguous from one;
 `top`/`front` in `ortho` to check that things line up; isolate the node you

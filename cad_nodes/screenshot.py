@@ -30,6 +30,8 @@ import asyncio
 import os
 from typing import Optional
 
+from .vista import parse_vista
+
 # Camera presets, as (azimuth, elevation) in degrees. Azimuth is measured in the
 # XY plane from +X; elevation from that plane. The scene is Z-up (CAD), so the
 # poles are top/bottom rather than the graphics convention.
@@ -302,6 +304,18 @@ _PROBE_JS = """
 }
 """
 
+# 👁 Vista on the shot page (PLAN_VIEW_VISTA F3). `v` is the parsed dict
+# (cad_nodes/vista.py) or null. Cleared first, so the vista is exactly the one
+# asked for — /view's default plus these keys — never the previous shot's.
+_VISTA_JS = """
+(v) => {
+  const vw = window._noodle.viewer;
+  if (vw.getVista()) vw.clearVista();
+  if (v) vw.setVista(v);
+  return vw.getVista();
+}
+"""
+
 _HIDE_CHROME = """
 () => {
   const s = document.createElement('style');
@@ -314,10 +328,13 @@ _HIDE_CHROME = """
 
 def plan(view: str = "iso", azim: Optional[float] = None,
          elev: Optional[float] = None, zoom: float = 1.0, width: int = 900,
-         height: int = 700, scale: int = 2) -> dict:
+         height: int = 700, scale: int = 2, vista: Optional[str] = None) -> dict:
     """Resolve and clamp the camera request. Pure, and separate from render()
     so the bounds are testable without a browser in the room: an agent picking
-    width=100000 should get a clamped picture, not an out-of-memory browser."""
+    width=100000 should get a clamped picture, not an out-of-memory browser.
+    `vista` (👁 Vista, e.g. 'clean,light,none') is validated here too — an
+    unknown token is a ValueError (a 400) before Chromium is touched; None/''
+    means the editor's own look (grid at Z=0, axes, origin)."""
     if view and view not in VIEWS and (azim is None or elev is None):
         raise ValueError("unknown view %r — pick one of %s, or give azim+elev"
                          % (view, ", ".join(sorted(VIEWS))))
@@ -330,7 +347,8 @@ def plan(view: str = "iso", azim: Optional[float] = None,
             "zoom": max(0.05, min(float(zoom), 20.0)),
             "width": max(64, min(int(width), 4000)),
             "height": max(64, min(int(height), 4000)),
-            "scale": max(1, min(int(scale), 4))}
+            "scale": max(1, min(int(scale), 4)),
+            "vista": parse_vista(vista)}
 
 
 async def render(graph_id: str, *, view: str = "iso",
@@ -339,7 +357,7 @@ async def render(graph_id: str, *, view: str = "iso",
                  projection: str = "", node: str = "", isolate: bool = False,
                  hq: bool = True, chrome: bool = False, run: bool = True,
                  scale: int = 2, base_url: str = "",
-                 probe: Optional[list] = None,
+                 probe: Optional[list] = None, vista: Optional[str] = None,
                  timeout: float = 90.0) -> tuple[bytes, dict]:
     """Screenshot `graph_id`'s viewport. Returns (png_bytes, meta).
 
@@ -353,7 +371,7 @@ async def render(graph_id: str, *, view: str = "iso",
     re-executed, since `run=False` falls back to running when the viewport has
     nothing on it rather than handing back an empty frame.
     """
-    p = plan(view, azim, elev, zoom, width, height, scale)
+    p = plan(view, azim, elev, zoom, width, height, scale, vista)
     a, e, zoom = p["azim"], p["elev"], p["zoom"]
     width, height, scale = p["width"], p["height"], p["scale"]
     base = (base_url or _BASE_URL).rstrip("/")
@@ -413,6 +431,11 @@ async def render(graph_id: str, *, view: str = "iso",
             info = await page.evaluate(_CAMERA_JS, [a, e, zoom, node or None, isolate])
             if isinstance(info, dict) and info.get("error"):
                 raise ValueError(info["error"])
+            # 👁 Vista: EVERY shot sets it, absent included — the page is warm
+            # and reused, so a shot without `vista` must not inherit the last
+            # shot's (it goes back to the editor's own look). After the camera,
+            # so an `isolate`d shot's floor stands under the isolated node only.
+            await page.evaluate(_VISTA_JS, p["vista"])
             if not chrome:
                 await page.evaluate(_HIDE_CHROME)
             await page.wait_for_timeout(200)           # let a frame land
@@ -442,7 +465,7 @@ async def render(graph_id: str, *, view: str = "iso",
 
     meta = {"graph": graph_id, "view": view, "azim": a, "elev": e, "zoom": zoom,
             "width": width, "height": height, "scale": scale, "ran": ran,
-            "bytes": len(png)}
+            "bytes": len(png), "vista": p["vista"]}
     if isinstance(info, dict) and info.get("size"):
         meta["size_mm"] = [round(v, 3) for v in info["size"]]
     if isinstance(cam, dict):

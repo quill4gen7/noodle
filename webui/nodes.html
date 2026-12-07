@@ -174,6 +174,8 @@ body{font-family:var(--font);background:var(--bg-0);color:var(--text);}
 .menu-item.danger{color:var(--err);} .menu-item.danger:hover{background:#3a1422;}
 .menu-item .k{margin-left:auto;font-size:10px;color:var(--text-dim);}
 .menu-item .ic{width:16px;text-align:center;color:var(--text-dim);}
+.menu-item.cur{color:var(--accent-hover);}
+.menu-item.cur .ic{color:var(--accent-hover);}
 /* project thumbnail chip: says what the workflow IS, where the name can't */
 .menu-item .pthumb{width:40px;height:30px;flex:0 0 auto;border-radius:4px;object-fit:cover;
   background:var(--bg-0);border:1px solid var(--border);}
@@ -454,7 +456,7 @@ body.touch-ui .toolbar [onclick="openPalette()"]::after{content:"☰ Comandi";fo
         <!-- view tools overlay -->
         <div class="vp-tools">
           <button class="tb-icon" onclick="frameView()" title="Fit to view (F · dbl-click)">⛶</button>
-          <button class="tb-icon on" id="btn-grid" onclick="toggleGrid()" title="Show / hide grid">▦</button>
+          <button class="tb-icon on" id="btn-grid" onclick="toggleGrid()" oncontextmenu="openFloorMenu(event)" title="Piano: Griglia a Z=0 — clic: il prossimo · tasto destro: scegli">▦</button>
           <button class="tb-icon" id="btn-proj" onclick="toggleProjection()" title="Perspective / Orthographic (O)">⧉</button>
           <button class="tb-icon" id="btn-isolate" onclick="toggleIsolate()" title="Isolate selected — show only the selected nodes'/group's shapes (I)">◎</button>
         </div>
@@ -568,7 +570,7 @@ body.touch-ui .toolbar [onclick="openPalette()"]::after{content:"☰ Comandi";fo
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';        // sub-shape picker modal
 import { TransformControls } from 'three/addons/controls/TransformControls.js'; // on-canvas gizmo
-import { CadViewer, PALETTE, nodeNum, meshFromData, setQuality, poseAnim } from '/static/viewer.js';   // shared main viewport
+import { CadViewer, PALETTE, nodeNum, meshFromData, setQuality, poseAnim, VISTA_VIEW } from '/static/viewer.js';   // shared main viewport
 import { plan as antPlan, modelFromGraph, loadManifold, manifoldFromMesh, evaluate as antEvaluate,
          upstreamSignature } from '/static/anticipate.js';   // boolean drag anticipation
 
@@ -5605,11 +5607,101 @@ function initViewer(){
 }
 
 window.frameView = function(){ if (viewer) viewer.frame(); };
-window.toggleGrid = function(){
-  if(!viewer) return;
-  const on = !viewer.grid.visible; viewer.setGrid(on);
-  const b = document.getElementById('btn-grid'); if(b) b.classList.toggle('on', on);
+// ── 👁 Vista in the editor (PLAN_VIEW_VISTA F3) ──
+// The editor keeps its own look by default — the fixed 200 mm grid at Z=0, the
+// axes, the origin — and calls viewer.setVista ONLY when its user leaves that
+// look; going back to it is viewer.clearVista(), i.e. exactly the old path.
+// State is this device's, in its own key (not /view's noodle:view:vista):
+//   floor     z0 (the legacy grid) | under (adaptive grid under the part) | shadow | none
+//   bg        dark | light | studio
+//   axes      axes + origin
+//   headlight the key light follows the camera
+//   style     real | clean | clay | xray | wire   (+ edges) — drawn by viewer.js
+//             once it knows styles (F2); passed through untouched until then
+// The headless shot page (__noodleShot) never reads it: /screenshot sets its own.
+const EDITOR_VISTA_KEY = 'noodle:editor:vista';
+const EDITOR_VISTA_DEFAULT = Object.freeze({floor:'z0', bg:'dark', axes:true, headlight:false, style:'real', edges:false});
+const EV_FLOORS = [['z0','▦','Griglia a Z=0'], ['under','▤','Griglia sotto il pezzo'], ['shadow','◐','Ombra'], ['none','∅','Niente']];
+const EV_BG = [['dark','Scuro'], ['light','Chiaro'], ['studio','Studio']];
+const EV_STYLES = [['real','Realistico'], ['clean','Pulito'], ['clay','Argilla'], ['xray','Raggi X'], ['wire','Fil di ferro']];
+const EV_CAMS = [['iso','Iso'], ['front','Fronte'], ['back','Retro'], ['left','Sinistra'], ['right','Destra'], ['top','Alto'], ['bottom','Basso']];
+let edVista = {...EDITOR_VISTA_DEFAULT};
+function loadEditorVista(){
+  try {
+    const s = JSON.parse(localStorage.getItem(EDITOR_VISTA_KEY) || 'null');
+    if (s && typeof s === 'object') for (const k of Object.keys(EDITOR_VISTA_DEFAULT))
+      if (typeof s[k] === typeof EDITOR_VISTA_DEFAULT[k]) edVista[k] = s[k];
+  } catch(_){}
+  if (!EV_FLOORS.some(f=>f[0]===edVista.floor)) edVista.floor = 'z0';
+  if (!EV_BG.some(b=>b[0]===edVista.bg)) edVista.bg = 'dark';
+  if (!EV_STYLES.some(s=>s[0]===edVista.style)) edVista.style = 'real';
+}
+function editorVistaIsLegacy(s){
+  return s.floor==='z0' && s.bg==='dark' && s.axes && !s.headlight && s.style==='real' && !s.edges;
+}
+// editor state -> viewer.setVista(). «Griglia a Z=0» is the legacy grid only when
+// everything else is default too; with, say, a light background it becomes the
+// adaptive grid pinned at Z=0 (the legacy one is drawn for the dark scene).
+function editorVistaToViewer(s){
+  return {bg:s.bg, floor:(s.floor==='z0'||s.floor==='under') ? 'grid' : s.floor,
+          under:s.floor!=='z0', axes:s.axes, headlight:s.headlight, style:s.style, edges:s.edges};
+}
+function applyEditorVista(){
+  if (!viewer) return;
+  if (editorVistaIsLegacy(edVista)) viewer.clearVista();     // a no-op when never set
+  else viewer.setVista(editorVistaToViewer(edVista));
+  syncFloorButton();
+}
+function setEditorVista(patch){
+  Object.assign(edVista, patch);
+  try {
+    if (editorVistaIsLegacy(edVista)) localStorage.removeItem(EDITOR_VISTA_KEY);
+    else localStorage.setItem(EDITOR_VISTA_KEY, JSON.stringify(edVista));
+  } catch(_){}
+  applyEditorVista();
+}
+function syncFloorButton(){
+  const b = document.getElementById('btn-grid'); if (!b) return;
+  const f = EV_FLOORS.find(x=>x[0]===edVista.floor) || EV_FLOORS[0];
+  b.textContent = f[1];
+  b.classList.toggle('on', edVista.floor !== 'none');
+  b.title = `Piano: ${f[2]} — clic: il prossimo · tasto destro: scegli`;
+  b.setAttribute('aria-label', b.title);
+  const m = document.getElementById('floor-menu');
+  if (m) m.querySelectorAll('[data-floor]').forEach(x=>x.classList.toggle('cur', x.dataset.floor===edVista.floor));
+}
+// ▦ — the Piano control: a click goes to the next floor, a right-click (or a
+// long press) opens the list. Name kept: toggleGrid is what the button, the
+// palette and any old muscle memory call.
+window.cycleFloor = function(){
+  const i = EV_FLOORS.findIndex(f=>f[0]===edVista.floor);
+  const f = EV_FLOORS[(i+1) % EV_FLOORS.length];
+  setEditorVista({floor:f[0]});
+  document.querySelectorAll('#toast-wrap .toast.floor').forEach(t=>t.remove());   // one at a time
+  toast('info floor', `Piano: ${f[2]}`);
 };
+window.toggleGrid = window.cycleFloor;
+window.setFloor = function(floor){ closeMenus(); setEditorVista({floor}); };
+window.openFloorMenu = function(e){
+  if (e){ e.preventDefault(); e.stopPropagation(); }
+  let m = document.getElementById('floor-menu');
+  const open = m && m.classList.contains('open');
+  closeMenus();
+  if (open) return;
+  if (!m){
+    m = document.createElement('div'); m.id = 'floor-menu'; m.className = 'menu';
+    m.style.cssText = 'left:8px;bottom:40px;min-width:220px';
+    m.innerHTML = EV_FLOORS.map(([k,ic,lb])=>
+        `<button class="menu-item" data-floor="${k}" onclick="setFloor('${k}')"><span class="ic">${ic}</span>${lb}</button>`).join('')
+      + `<div style="border-top:1px solid var(--border);margin:4px 0"></div>`
+      + `<button class="menu-item" onclick="closeMenus();openSettings('vista')"><span class="ic">👁</span>Vista…</button>`;
+    m.addEventListener('click', ev=>ev.stopPropagation());
+    document.querySelector('.viewer-wrap').appendChild(m);
+  }
+  syncFloorButton();
+  m.classList.add('open');
+};
+window.viewFrom = function(name){ if (viewer) viewer.viewFrom(name); };
 window.toggleProjection = function(){
   if(!viewer) return;
   viewer.toggleProjection();   // onProjectionChange updates the pill + rebinds the gizmo
@@ -7452,7 +7544,41 @@ function applyFeedbackSetting(){
   const btn=document.getElementById('btn-feedback');
   if(btn) btn.style.display = feedbackEnabled() ? '' : 'none';
 }
-window.openSettings = function(){
+// 👁 Vista block of ⚙ Settings: the same state as the ▦ Piano button, live
+// (every change applies at once — it costs no run), remembered on this device.
+function vistaSettingsHTML(){
+  const sel=(id,opts,cur)=>`<select id="${id}" style="min-width:150px">`+
+    opts.map(([k,lb])=>`<option value="${k}" ${k===cur?'selected':''}>${lb}</option>`).join('')+`</select>`;
+  const row=(lb,ctl)=>`<div style="display:flex;align-items:center;gap:10px;margin:5px 0"><span style="flex:0 0 84px;color:var(--text-dim)">${lb}</span><span style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px">${ctl}</span></div>`;
+  const chk=(id,on,lb)=>`<label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer;margin-right:14px"><input type="checkbox" id="${id}" ${on?'checked':''}>${lb}</label>`;
+  const styled = 'style' in VISTA_VIEW;     // viewer.js draws styles (F2)?
+  return `<div id="set-vista" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">`+
+    `<b>👁 Vista</b> <small style="color:var(--txt-dim)">— come si guarda il pezzo, solo in questo editor e su questo dispositivo</small>`+
+    row('Stile', sel('sv-style', EV_STYLES, edVista.style)+chk('sv-edges', edVista.edges, 'Spigoli'))+
+    (styled ? '' : row('', `<small style="color:var(--txt-dim)">Stile e spigoli: scelta ricordata, ma questo viewer non li disegna ancora.</small>`))+
+    row('Sfondo', sel('sv-bg', EV_BG, edVista.bg))+
+    row('Piano', sel('sv-floor', EV_FLOORS.map(([k,ic,lb])=>[k, ic+' '+lb]), edVista.floor))+
+    row('', chk('sv-axes', edVista.axes, 'Assi e origine')+chk('sv-head', edVista.headlight, 'Luce dalla camera'))+
+    row('Camera', `<span style="display:flex;gap:3px;flex-wrap:wrap">`+
+      EV_CAMS.map(([k,lb])=>`<button class="tb-btn" data-cam="${k}" style="padding:2px 7px">${lb}</button>`).join('')+`</span>`)+
+    `<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><small style="color:var(--txt-dim);flex:1">`+
+      `Predefinita: griglia a Z=0, assi, sfondo scuro — come sempre.</small>`+
+      `<button class="tb-btn" id="sv-reset">↺ Predefinita</button></div></div>`;
+}
+function wireVistaSettings(root){
+  const $=id=>root.querySelector('#'+id);
+  const sync=()=>{ $('sv-style').value=edVista.style; $('sv-edges').checked=edVista.edges; $('sv-bg').value=edVista.bg;
+    $('sv-floor').value=edVista.floor; $('sv-axes').checked=edVista.axes; $('sv-head').checked=edVista.headlight; };
+  $('sv-style').onchange=e=>setEditorVista({style:e.target.value});
+  $('sv-edges').onchange=e=>setEditorVista({edges:e.target.checked});
+  $('sv-bg').onchange=e=>setEditorVista({bg:e.target.value});
+  $('sv-floor').onchange=e=>setEditorVista({floor:e.target.value});
+  $('sv-axes').onchange=e=>setEditorVista({axes:e.target.checked});
+  $('sv-head').onchange=e=>setEditorVista({headlight:e.target.checked});
+  $('sv-reset').onclick=()=>{ setEditorVista({...EDITOR_VISTA_DEFAULT}); sync(); };
+  root.querySelectorAll('[data-cam]').forEach(b=>b.onclick=()=>viewFrom(b.dataset.cam));
+}
+window.openSettings = function(section){
   closeMenus();
   const on=feedbackEnabled();
   const m=buildModal(`<h3>Settings</h3>`+
@@ -7487,7 +7613,10 @@ window.openSettings = function(){
       `<small style="color:var(--txt-dim)">Glass finishes refract properly instead of being faked with `+
       `alpha, so overlapping parts stay in the right order — the thing flat transparency cannot do at `+
       `any price. It costs a render target per frame. Off, glass falls back to cheap alpha blending.</small></span></label>`+
+    vistaSettingsHTML()+
     `<div class="modal-actions"><button class="tb-btn primary" id="set-ok">Done</button></div>`);
+  wireVistaSettings(m.ov);
+  if (section==='vista') setTimeout(()=>{ const v=m.ov.querySelector('#set-vista'); if(v) v.scrollIntoView({block:'center'}); }, 0);
   const cb=m.ov.querySelector('#set-fb');
   cb.addEventListener('change', ()=>{ localStorage.setItem(FEEDBACK_FLAG, cb.checked?'1':'0'); applyFeedbackSetting(); });
   const ca=m.ov.querySelector('#set-autosave');
@@ -7655,7 +7784,10 @@ function paletteCommands(){
     {ic:'⬆',label:'Import model (STEP/STL/SVG/DXF)…', k:'', run:()=>importModel()},
     {ic:'⛶', label:'Fit to view', k:'F', run:()=>frameView()},
     ...clarityCommands(),
-    {ic:'▦', label:'Toggle grid', k:'', run:()=>toggleGrid()},
+    {ic:'▦', label:'Piano: next floor (grid at Z=0 · under the part · shadow · none) — toggle grid', k:'', run:()=>cycleFloor()},
+    ...EV_FLOORS.map(([k,ic,lb])=>({ic, label:`Piano: ${lb}`, k:'', run:()=>setFloor(k)})),
+    ...EV_CAMS.map(([k,lb])=>({ic:'🎥', label:`Camera: ${lb} (${k})`, k:'', run:()=>viewFrom(k)})),
+    {ic:'👁', label:'Vista… (sfondo, piano, assi, luce, stile)', k:'', run:()=>openSettings('vista')},
     {ic:'⧉', label:'Toggle perspective / orthographic', k:'O', run:()=>toggleProjection()},
     {ic:'◎', label:'Isolate selected shapes', k:'I', run:()=>toggleIsolate()},
     {ic:'📁', label:'Open file library', k:'', run:()=>{ location.href='/library'; }},
@@ -8407,6 +8539,11 @@ document.addEventListener('keydown', e=>{
   // Never let a viewport failure (e.g. WebGL unavailable) block node registration
   // or graph editing — the editor must stay usable even without the 3D preview.
   try { initViewer(); } catch(e){ log('3D viewer disabled: '+(e.message||e), 'err'); }
+  // 👁 Vista: this device's choice, applied only when it is not the default look
+  // (so a user who never touched it runs exactly the old path). Never on the
+  // agent's headless page — /screenshot sets the vista per shot.
+  if (!window.__noodleShot){ loadEditorVista(); if (viewer && !editorVistaIsLegacy(edVista)) applyEditorVista(); }
+  syncFloorButton();
   applyFeedbackSetting();
   document.querySelectorAll('.js-cost-btn').forEach(b=>b.classList.toggle('on', showCost));
   syncModeButtons();

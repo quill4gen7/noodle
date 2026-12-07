@@ -1645,7 +1645,8 @@ python -m pytest tests/ -v        # pytest may need installing in your env
 `api.screenshot`, code in `cad_nodes/screenshot.py`). Args: `view`
 (`iso|front|back|left|right|top|bottom`) or `azim`+`elev`, `zoom`, `node`+
 `isolate` (frame one node), `width`/`height`/`scale`, `projection`,
-`chrome`, `run`. Headers: `X-Noodle-Ran`, `X-Noodle-Size-Mm`.
+`chrome`, `run`, `vista` (👁 Vista tokens, e.g. `clean,light,none`). Headers:
+`X-Noodle-Ran`, `X-Noodle-Size-Mm`.
 
 **Why it exists, concretely.** The Thread node (§5g) shipped with volume
 1922mm³, a watertight mesh, an exact major diameter and 237 green tests — and
@@ -1739,6 +1740,20 @@ thought to measure; a picture shows what you did not.**
   is not a PNG or is under 200 bytes (`ScreenshotFailed`), and the route maps
   every non-HTTP failure to a **502** with the reason — an agent doing
   `curl -o shot.png` used to save an error body as its "picture".
+- **`vista=` — how the shot LOOKS** (👁 Vista, §9c; `cad_nodes/vista.py`):
+  the same comma-separated tokens as /view's `#vista=` (`dark light studio`,
+  `grid shadow none`, `under z0`, `axes noaxes`, `head nohead`, F2's `real
+  clean clay xray wire` and `edges noedges`, passed through to `setVista`).
+  Absent = the editor's own look; present = /view's default plus those
+  tokens. Validated in `screenshot.plan()` (and in `api.screenshot` before the
+  node-eye save): an unknown token is a **400** listing the valid ones — the
+  browser skips unknown tokens, an agent must be told. **Every shot sets it**,
+  absent included (`_VISTA_JS`: `clearVista()` then `setVista(v)`), because the
+  page is warm: without that a plain shot after a `vista=light` one came back
+  light. Applied AFTER `_CAMERA_JS`, so an isolated node's floor stands under
+  it. `api.snapshot(vista=)` normalises the string and puts `#vista=…` on the
+  returned `url` (a property of the LINK: not stored in the gen, `reused`
+  unaffected). Tests: `tests/test_vista_editor_agent.py`.
 - Agent-facing usage: AGENT_HELP topic `screenshots`.
 - Tests: `tests/test_screenshot.py` (pure-Python: camera planning, the clamps,
   and that HTTP/MCP expose one operation rather than two).
@@ -2289,7 +2304,8 @@ result while the workflow moves on.
   `_tick` clears the dirty flag BEFORE it draws, so a hook that runs inside the
   frame (`scene.onBeforeRender`) and asks for another one gets it.
 - **👁 Vista — how the part is LOOKED AT** (`PLAN_VIEW_VISTA.md`, F1 done:
-  Sfondo / Piano / Camera; F2 done: Stili; F3 editor + `/screenshot` to do).
+  Sfondo / Piano / Camera; F2 done: Stili; F3 done: editor + `/screenshot` +
+  snapshot link, see the end of this item).
   The look is in `viewer.js` (one renderer): `setVista({bg, floor, under,
   axes, headlight})` / `getVista()` / `refloor()` / `viewFrom(name, {box})`;
   the UI is `webui/view-vista.js` (👁 button top-left, popover / bottom sheet
@@ -2339,6 +2355,21 @@ result while the workflow moves on.
   is ≤45% high and scrolls, cameras/styles scroll sideways, `▦◐∅` and ✎ Disegna
   hide while it is open, and `setViewInset(px)` shifts the picture up
   (`camera.setViewOffset`) above the sheet and the ▶ bar.
+  **F3 — the editor and the agent.** The editor still never calls `setVista`
+  while its user keeps the default look (`EDITOR_VISTA_DEFAULT`: floor `z0` =
+  the legacy grid, dark, axes on, no headlight, style real): ▦ became the Piano
+  control (click = next of Griglia a Z=0 · Griglia sotto il pezzo · Ombra ·
+  Niente, right-click = the list + «Vista…»), ⚙ Settings has a 👁 Vista block
+  (Stile + Spigoli, Sfondo, Piano, Assi e origine, Luce dalla camera, camera
+  presets, ↺ Predefinita), ⌘K has «Piano: …» and «Camera: …». Leaving the
+  default calls `setVista` (Griglia a Z=0 with anything else changed = the
+  ADAPTIVE grid pinned at Z=0, `under:false`); coming back is
+  `viewer.clearVista()`, which undoes the vista through `_applyVista` and then
+  restores the fixed grid/axes/origin/background — the old path exactly. State:
+  `localStorage noodle:editor:vista` (JSON, removed when default — never /view's
+  key), never read by the headless shot page (`__noodleShot`). Thumbnails are
+  untouched: `snapshot()` already draws `VISTA_THUMB`. `/screenshot?vista=`,
+  `cad_screenshot(vista=)` and `snapshot?vista=` / `cad_snapshot(vista=)`: §9.
 - **✂ Sezione — one plane, the cut face hatched** (`PLAN_VIEW_SECTION.md` §1
   phase 1). ONE state, two ways in: ✂ beside Tutti/Inverti/Inquadra (key X,
   floating X/Y/Z · slider · ⇄ · ✕ bar) and the `section` tool in ✎ Disegna's

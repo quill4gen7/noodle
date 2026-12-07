@@ -174,7 +174,7 @@ async def cad_screenshot(graph_id: str, view: str = "iso", azim: float = None,
                          elev: float = None, zoom: float = 1.0,
                          node: str = "", isolate: bool = False,
                          width: int = 900, height: int = 700,
-                         run: bool = True) -> Image:
+                         run: bool = True, vista: str = "") -> Image:
     """SEE the graph's geometry — render its viewport to a PNG you can look at.
 
     Numbers do not catch everything: a part can have the right volume, a
@@ -190,11 +190,19 @@ async def cad_screenshot(graph_id: str, view: str = "iso", azim: float = None,
     step that is not normally drawn — and `isolate` hides the rest.
     `run=False` reuses what is already on screen instead of re-executing —
     cheap for extra angles. A failed capture is an error, never a blank image.
+    `vista` changes how it is LOOKED AT (👁 Vista, comma-separated tokens):
+    `clean,light,none` = flat colours + edges on a light background with no
+    floor — a clean picture to send. Tokens: dark|light|studio,
+    grid|shadow|none, under|z0, axes|noaxes, head|nohead,
+    real|clean|clay|xray|wire, edges|noedges. Empty = the editor's own look
+    (grid at Z=0, axes); any vista starts from /view's (floor under the part,
+    no axes). An unknown token is an error.
     """
     try:
         png, _meta = await api.screenshot(
             STORE, graph_id, view=view, azim=azim, elev=elev, zoom=zoom,
-            node=node, isolate=isolate, width=width, height=height, run=run)
+            node=node, isolate=isolate, width=width, height=height, run=run,
+            vista=vista)
     except Exception as e:  # noqa: BLE001 - an agent cannot see a traceback
         raise RuntimeError(f"{type(e).__name__}: {e}") from e
     return Image(data=png, format="png")
@@ -250,7 +258,8 @@ async def cad_views(graph_id: str, angles: Optional[list] = None, node: str = ""
 
 @mcp.tool()
 def cad_snapshot(graph_id: str, label: str = "", run: bool = True,
-                 tags: Optional[list] = None, measures: Optional[list] = None) -> dict:
+                 tags: Optional[list] = None, measures: Optional[list] = None,
+                 vista: str = "") -> dict:
     """SHOW the user a result: freeze the graph's current geometry as a new
     GENERATION and get back a `url` to the read-only 3D viewer. Send that link
     instead of screenshots — the user orbits it, hides pieces, inverts the
@@ -263,8 +272,11 @@ def cad_snapshot(graph_id: str, label: str = "", run: bool = True,
     result): send one link for a movement — open ⇄ close — rather than one per
     pose; `#play=1` autoplays, `#t=0.5` / `#mode=pingpong|loop|once`.
     `tags` labels its pieces in the same call — see `cad_tag_gen`; `measures`
-    pins dimensions on it — see `cad_measure_gen`."""
-    return _safe(api.snapshot, STORE, graph_id, label=label, run=run, tags=tags, measures=measures)
+    pins dimensions on it — see `cad_measure_gen`. `vista` (tokens as in
+    cad_screenshot, e.g. `clean,none`) is put on the url as `#vista=…`, so the
+    user opens it already in that look (they can change it back)."""
+    return _safe(api.snapshot, STORE, graph_id, label=label, run=run, tags=tags,
+                 measures=measures, vista=vista)
 
 
 @mcp.tool()
