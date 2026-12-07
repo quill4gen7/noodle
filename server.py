@@ -615,10 +615,11 @@ def _gen_http(fn, *args, **kwargs):
 
 @app.post("/api/graph/{name}/snapshot")
 async def snapshot_graph(request: Request, name: str, label: str = "",
-                         run: bool = True):
+                         run: bool = True, vista: str = ""):
     """Freeze the current result as a new generation; returns its viewer `url`.
     Optional JSON body {tags: [{text, node, at?, color?}], measures: [...]}
-    labels its pieces and pins dimensions on it (see measure_generation)."""
+    labels its pieces and pins dimensions on it (see measure_generation).
+    `vista` (👁 Vista tokens, e.g. clean,light,none) goes on the url's hash."""
     require_project(name)
     store = GraphStore(PROJECTS_DIR)
     raw = await request.body()
@@ -633,7 +634,8 @@ async def snapshot_graph(request: Request, name: str, label: str = "",
     try:
         # off the loop: with run=1 this executes the graph (see off_loop)
         return await off_loop(api.snapshot, store, name, label=label, run=run,
-                              base_url=_public_base(request), tags=tags, measures=measures)
+                              base_url=_public_base(request), tags=tags, measures=measures,
+                              vista=vista)
     except KeyError as e:
         raise HTTPException(404, str(e.args[0] if e.args else e)) from e
     except ValueError as e:
@@ -1613,6 +1615,7 @@ async def api_screenshot(
     chrome: bool = False,
     run: bool = True,
     scale: int = 2,
+    vista: str = "",
 ):
     """Render the viewport to a PNG — the agent's eyes on its own geometry.
 
@@ -1625,6 +1628,9 @@ async def api_screenshot(
     `X-Noodle-Ran` says whether the graph was actually re-executed — `run=0`
     reuses what is already on screen, but falls back to running rather than
     returning an empty frame.
+
+    `vista` = 👁 Vista tokens (e.g. `clean,light,none`: the /view look with
+    those changes); empty = the editor's own look. An unknown token is a 400.
     """
     require_project(name)
     try:
@@ -1632,7 +1638,8 @@ async def api_screenshot(
             GraphStore(PROJECTS_DIR), name, view=view, azim=azim, elev=elev,
             zoom=zoom,
             width=width, height=height, projection=projection, node=node,
-            isolate=isolate, hq=hq, chrome=chrome, run=run, scale=scale)
+            isolate=isolate, hq=hq, chrome=chrome, run=run, scale=scale,
+            vista=vista)
     except ScreenshotUnavailable as e:
         raise HTTPException(503, str(e)) from e
     except ValueError as e:

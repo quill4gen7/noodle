@@ -1279,7 +1279,11 @@ async def screenshot(store: GraphStore, graph_id: str, **opts):
     the same operation rather than two that drift.
     """
     from . import screenshot as _shot
+    from .vista import parse_vista
     graph = store.load(graph_id)         # 404 on an unknown/invalid project id
+    # a bad `vista` is a 400 BEFORE anything is touched — including the node's
+    # eye below, which is a real save
+    parse_vista(opts.get("vista"))
 
     # `node` may be an id or a title, and may name a node that is not drawn
     # (an intermediate step: the viewport only shows terminal geometry unless
@@ -1492,15 +1496,24 @@ def _timeline(view: dict):
 
 def snapshot(store: GraphStore, graph_id: str, label: str = "",
              run: bool = True, base_url: str = "", tags: Optional[list] = None,
-             measures: Optional[list] = None) -> dict:
+             measures: Optional[list] = None, vista: str = "") -> dict:
     """Freeze the graph's current result as a new generation and return its
     viewer link. `run=True` (default) executes first, so the generation is the
     graph AS SAVED NOW, not whatever last ran; `run=False` freezes the last
     view.json as is. An unchanged result is not duplicated: if it is identical
     to the newest generation (same geometry, same label) that one is returned
     with `reused: true`. `tags` (see tag_gen) label its pieces in the same call,
-    `measures` (see measure_gen) pin dimensions on it."""
+    `measures` (see measure_gen) pin dimensions on it. `vista` (👁 Vista
+    tokens, e.g. 'clean,light,none') is validated and appended to the returned
+    `url` as `#vista=…`, so the link opens already in that look; it is a
+    property of the LINK, not of the generation (the gen stays immutable and
+    `reused` is unaffected)."""
+    from .vista import normalize_vista
+    vista = normalize_vista(vista)       # a bad token: ValueError before any run
     out = _snapshot(store, graph_id, label, run, base_url)
+    if vista:
+        out["vista"] = vista
+        out["url"] = out["url"] + "#vista=" + vista
     if tags is not None:
         # the gen exists by now: a bad tag must not read as a failed snapshot
         try:
