@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"./vendor/three-0.170.0/build/three.module.min.js","three/addons/":"./vendor/three-0.170.0/examples/jsm/"}}</script>
+<style>html,body{margin:0;height:100%;background:#0b0e14}canvas{width:100%;height:100%;display:block}#c{position:fixed;inset:0}</style>
+</head><body><canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { CadViewer } from './viewer.js';
+const q = new URLSearchParams(location.search);
+const style = q.get('style') || 'real', floor = q.get('floor') || 'grid0', bg = q.get('bg') || 'dark';
+const cam = q.get('cam') || 'iso';
+const v = new CadViewer(document.getElementById('c'));
+window.__t = {};
+const view = await (await fetch(q.get('g'))).json();
+const t0 = performance.now();
+v.renderPreviews(view.previews || {}, { finishOf: () => style === 'xray' ? 'ghost' : null,
+  wireOf: () => style === 'wire' });
+window.__t.render = performance.now() - t0;
+
+const box = new THREE.Box3().setFromObject(v.previewGroup);
+const size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
+const diag = size.length();
+
+// ── style overrides ──
+const meshes = []; v.previewGroup.traverse(o => { if (o.isMesh) meshes.push(o); });
+const t1 = performance.now();
+if (style === 'clean' || style === 'clay') {
+  for (const m of meshes) {
+    const old = Array.isArray(m.material) ? m.material[0] : m.material;
+    const col = style === 'clay' ? new THREE.Color(0xd8d2c6) : old.color.clone();
+    m.material = new THREE.MeshStandardMaterial({ color: col, roughness: style === 'clay' ? .9 : .75,
+      metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    const eg = new THREE.EdgesGeometry(m.geometry, 30);
+    const ln = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: style === 'clay' ? 0x3a3530 : 0x0d1117 }));
+    ln.raycast = () => {}; m.add(ln);
+  }
+}
+window.__t.edges = performance.now() - t1;
+window.__t.tris = meshes.reduce((s, m) => s + (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3, 0);
+
+// ── background ──
+if (bg === 'light') v.scene.background = new THREE.Color(0xeef1f5);
+if (bg === 'studio') {
+  const cv = document.createElement('canvas'); cv.width = 2; cv.height = 256;
+  const g = cv.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, '#2a3142'); gr.addColorStop(1, '#0b0e14'); g.fillStyle = gr; g.fillRect(0, 0, 2, 256);
+  const tx = new THREE.CanvasTexture(cv); tx.colorSpace = THREE.SRGBColorSpace; v.scene.background = tx;
+}
+
+// ── floor ──
+v.axes.visible = floor === 'grid0';
+v.scene.children.filter(o => o.isMesh && o.geometry.type === 'SphereGeometry' && !o.parent?.isGroup)
+  .forEach(o => o.visible = floor === 'grid0');
+if (floor !== 'grid0') v.grid.visible = false;
+const z0 = box.min.z - diag * 0.002;
+if (floor === 'grid') {
+  const step = (x => { const b = 10 ** Math.floor(Math.log10(x)), f = x / b; return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * b; })(Math.max(size.x, size.y) / 8);
+  const ext = Math.ceil(Math.max(size.x, size.y) * 1.6 / step) * step;
+  const light = bg === 'light';
+  const g = new THREE.GridHelper(ext * 2, Math.round(ext * 2 / step), light ? 0xb8c0cc : 0x2a3346, light ? 0xd5dbe3 : 0x161b25);
+  g.rotation.x = Math.PI / 2; g.position.set(Math.round(ctr.x / step) * step, Math.round(ctr.y / step) * step, z0);
+  // fade with distance from the part: the floor is a reference, not a carpet
+  const mats = Array.isArray(g.material) ? g.material : [g.material];
+  for (const mt of mats) {
+    mt.transparent = true; mt.depthWrite = false;
+    mt.onBeforeCompile = sh => {
+      sh.uniforms.uC = { value: new THREE.Vector2(ctr.x, ctr.y) }; sh.uniforms.uR = { value: ext * .9 };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;')
+        .replace('#include <fog_vertex>', '#include <fog_vertex>\nvW = (modelMatrix*vec4(position,1.)).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;uniform vec2 uC;uniform float uR;')
+        .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= 1.-smoothstep(uR*.35,uR,distance(vW.xy,uC));');
+    };
+  }
+  v.scene.add(g);
+}
+if (floor === 'plate' || floor === 'grid') {
+  // contact shadow: a key light straight above, shadow-only plane
+  v.renderer.shadowMap.enabled = true; v.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const L = new THREE.DirectionalLight(0xffffff, 0.0001); L.castShadow = true;
+  L.position.set(ctr.x + diag * .15, ctr.y - diag * .1, box.max.z + diag); L.target.position.copy(ctr);
+  const s = L.shadow.camera; s.left = s.bottom = -diag; s.right = s.top = diag; s.near = .1; s.far = diag * 3;
+  L.shadow.mapSize.set(2048, 2048); L.shadow.radius = 6; L.shadow.bias = -0.0005;
+  v.scene.add(L, L.target);
+  for (const m of meshes) m.castShadow = true;
+  const pl = new THREE.Mesh(new THREE.PlaneGeometry(diag * 4, diag * 4),
+    new THREE.ShadowMaterial({ opacity: bg === 'light' ? .18 : .45 }));
+  pl.position.set(ctr.x, ctr.y, z0); pl.receiveShadow = true; v.scene.add(pl);
+  if (floor === 'plate') {
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(diag * .75, 96),
+      new THREE.MeshStandardMaterial({ color: bg === 'light' ? 0xdde2e8 : 0x141a24, roughness: 1 }));
+    disc.position.set(ctr.x, ctr.y, z0 - diag * .001); disc.receiveShadow = true; v.scene.add(disc);
+  }
+}
+
+// ── camera preset ──
+const dirs = { iso: [-1, -1, .8], front: [0, -1, 0], top: [0, 0, 1], right: [1, 0, 0] };
+const d = new THREE.Vector3(...dirs[cam]).normalize();
+v.controls.target.copy(ctr);
+v.camera.position.copy(ctr).addScaledVector(d, diag * 1.6);
+if (cam === 'top') v.camera.up.set(0, 1, 0);
+v.camera.lookAt(ctr); v.controls.update();
+v.frame();
+if (q.get('ortho')) v.setProjection('ortho');
+if (q.get('head')) { // headlight: fill follows the camera
+  const hl = new THREE.DirectionalLight(0xffffff, 1.2); v.camera.add(hl); v.scene.add(v.camera);
+}
+v.invalidate();
+setTimeout(() => { window.__ready = true; }, 1500);
+</script></body></html>
