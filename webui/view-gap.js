@@ -24,7 +24,10 @@ const CSS = `
   #tl.gap #tl-gap{display:flex;}
   #tl-gap canvas{width:100%;height:110px;display:block;touch-action:none;cursor:crosshair;
     background:var(--bg-1);border-radius:6px;}
-  #tl-gap .lg{display:flex;flex-wrap:wrap;gap:4px 10px;font:11px var(--mono);color:var(--text-dim);}
+  #tl-gap .lg{display:flex;flex-wrap:wrap;gap:4px 10px;font:11px var(--mono);color:var(--text-dim);
+    max-height:58px;overflow-y:auto;overscroll-behavior:contain;}
+  #tl-gap .lg.all{max-height:30vh;}
+  #tl-gap .lg .more{color:var(--text);text-decoration:underline dotted;}
   #tl-gap .lg span{cursor:pointer;white-space:nowrap;}
   #tl-gap .lg span.on{color:var(--text);}
   #tl-gap .lg i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle;}
@@ -37,6 +40,7 @@ const CSS = `
   }
 `;
 // on a phone the player already covers half the part: the chart starts closed
+export const LEGEND_MIN = 6;   // pairs listed by default when there are more
 export const NARROW = () => window.matchMedia('(max-width:760px)').matches;
 const COLORS = ['#4cc9f0', '#f59e0b', '#2dd4a0', '#c084fc', '#f472b6', '#a3e635', '#fb923c'];
 const RED = '#e94560';
@@ -86,10 +90,24 @@ export function initGapChart({ tl, before, clr, getT, seek, onToggle }) {
   const X = (t, w) => 6 + t * (w - 12);
   const Y = (v, h) => 4 + (top - Math.min(Math.max(v, bot), top)) / (top - bot) * (h - 8);
 
+  // A Mechanism with many parts has dozens of pairs (iphone-duo-replica/g12: 90+),
+  // and a legend of all of them grew over the whole viewport. By default it lists
+  // only what matters — pairs out of spec, the focused one, and the LEGEND_MIN
+  // tightest at this t — with «+N altre» to see the rest (still height-capped).
+  let showAll = false;
   function legend() {
     lg.innerHTML = '';
     const t = getT();
+    let keep = null;
+    if (!showAll && pairs.length > LEGEND_MIN) {
+      const val = pairs.map((p, i) => [valueAt(times, p.d, t), i]);
+      const tight = val.filter(([v]) => v != null).sort((a, b) => a[0] - b[0]).slice(0, LEGEND_MIN).map(x => x[1]);
+      keep = new Set(tight);
+      pairs.forEach((p, i) => { if (p.counted || p.fail || i === focus) keep.add(i); });
+    }
+    lg.classList.toggle('all', showAll);
     pairs.forEach((p, i) => {
+      if (keep && !keep.has(i)) return;
       const v = valueAt(times, p.d, t);
       const sp = document.createElement('span');
       const bad = p.counted || p.fail;
@@ -105,6 +123,12 @@ export function initGapChart({ tl, before, clr, getT, seek, onToggle }) {
       };
       lg.appendChild(sp);
     });
+    if (pairs.length > LEGEND_MIN && (showAll || keep.size < pairs.length)) {
+      const m = document.createElement('span'); m.className = 'more';
+      m.textContent = showAll ? 'solo le più strette' : `+${pairs.length - keep.size} altre`;
+      m.onclick = () => { showAll = !showAll; legend(); };
+      lg.appendChild(m);
+    }
   }
 
   function draw() {

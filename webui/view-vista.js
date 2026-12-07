@@ -126,7 +126,7 @@ const CSS = `
     background:rgba(21,26,34,.88);border:1px solid var(--border);border-radius:10px;backdrop-filter:blur(4px);}
   #vv-quick .btn{border:0;background:none;min-height:28px;padding:2px 8px;color:var(--text-dim);font-size:11px;}
   #vv-quick .btn.on{background:var(--bg-3);color:#fff;box-shadow:inset 0 -2px 0 var(--accent);}
-  #vp.has-anim #vv-quick{bottom:78px;}
+  #vp.has-anim #vv-quick{bottom:calc(var(--tlh,52px) + 34px);}   /* above the player at its REAL height (⌇ Gioco makes it tall) */
   /* light background: the overlays that sit straight on the canvas */
   #vp[data-bg=light] #stats{color:#4b5563;}
   @media (pointer:coarse){
