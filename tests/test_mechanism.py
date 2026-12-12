@@ -676,7 +676,8 @@ def test_every_file_writer_goes_through_export_pose():
     assert "_export_pose(__result__)" in executor._BAKE_EPILOGUE
     assert "_export_pose(_v)" in executor._BAKE_EPILOGUE
     src = open(executor.__file__).read()
-    assert '{func}(_export_pose(__result__)' in src
+    assert '_xr = _export_pose(__result__)' in src           # export_graph
+    assert "_export_pose(globals().get(" in src              # run_pieces
     mech = catalog.get("Mechanism")
     assert [p.default for p in mech.params if p.name == "export_pose"] == ["model"]
 
