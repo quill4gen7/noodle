@@ -135,3 +135,20 @@ def test_touching_solids_are_one_piece():
     assert len(pieces_of(bodies_of(touching))) == 1
     apart = bd.Compound([bd.Box(4, 4, 4), bd.Pos(10, 0, 0) * bd.Box(4, 4, 4)])
     assert len(pieces_of(bodies_of(apart))) == 2
+
+
+def test_legacy_export_of_a_mesh_result(tmp_path):
+    """⬇ export/stl of a graph whose result is a MESH used to fail with
+    "'Mesh' object has no attribute 'wrapped'" (build123d's exporter)."""
+    pytest.importorskip("build123d")
+    pytest.importorskip("trimesh")
+    from cad_nodes.executor import export_graph
+    g = Graph.from_dict({"name": "m", "nodes": [
+        {"id": "b", "type": "Box", "params": {}, "position": [0, 0]},
+        {"id": "m", "type": "ToMesh", "params": {}, "position": [0, 0]}],
+        "connections": [{"id": "c", "from_node": "b", "from_socket": "result",
+                         "to_node": "m", "to_socket": "shape"}]})
+    out = export_graph(g, tmp_path, "stl")
+    assert out.exists() and out.stat().st_size > 100
+    with pytest.raises(RuntimeError):
+        export_graph(g, tmp_path, "step")

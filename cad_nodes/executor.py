@@ -888,7 +888,14 @@ def export_graph(graph: Graph, workdir: Path, fmt: str = "step",
         f"if __result__ is None:\n"
         f"    raise RuntimeError('the graph has no final result (its last node is an "
         f"Export/Display node, or it failed) - use Everything visible (STEP+STL zip)')\n"
-        f"{func}(_export_pose(__result__), {str(out_path)!r})\n"
+        f"_xr = _export_pose(__result__)\n"
+        f"_xl = _xr if isinstance(_xr, (list, tuple)) else [_xr]\n"
+        f"if any(getattr(_v, '_noodle_mesh', False) for _v in _xl):\n"
+        f"    import sys as _sys; _sys.path.insert(0, {_REPO_ROOT!r})\n"
+        f"    from cad_nodes.pieces import export_result as _xres\n"
+        f"    _xres(_xr, {str(out_path)!r}, {fmt!r})\n"
+        f"else:\n"
+        f"    {func}(_xr, {str(out_path)!r})\n"
     )
     script_path.write_text(script)
 

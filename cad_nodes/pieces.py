@@ -395,7 +395,17 @@ def export_pieces(specs: list, outdir: str | None, fmt: str = "stl",
         while stem in used:
             stem += "_"
         used.add(stem)
-        comps = pieces_of(bodies) if split_max > 1 else [bodies]
+        hk0 = (hashes or {}).get(node)
+        gk = f"pgrp:{hk0}:{output}" if (memo is not None and hk0) else None
+        if split_max <= 1:
+            comps = [bodies]
+        elif gk and gk in memo and sum(len(g) for g in memo[gk]) == len(bodies):
+            comps = [[bodies[i] for i in g] for g in memo[gk]]       # same node, same bodies
+        else:
+            comps = pieces_of(bodies)
+            if gk:
+                ids = {id(b): i for i, b in enumerate(bodies)}
+                memo[gk] = [[ids[id(b)] for b in g] for g in comps]
         split = 1 < len(comps) <= split_max
         groups = comps if split else [bodies]
         for k, grp in enumerate(groups, 1):
@@ -451,10 +461,14 @@ def export_pieces(specs: list, outdir: str | None, fmt: str = "stl",
                 entry["problems"] = bad
             pieces.append(entry)
             if tm is None:
+                tm = memo.get(ck + ":tm") if (memo is not None and ck) else None
+            if tm is None:
                 try:
                     tm = _mesh_of(kind, body) if kind == "brep" else body
                 except Exception:
                     tm = None
+                if memo is not None and ck and kind == "brep" and tm is not None:
+                    memo[ck + ":tm"] = tm
             items.append({"name": entry.get("file") or name, "bbox": bbox, "ck": ck,
                           "_b": (kind, body, tm)})
     inter, istats = interference(items, inter_budget, memo)
@@ -471,3 +485,25 @@ def export_pieces(specs: list, outdir: str | None, fmt: str = "stl",
     if out is not None:
         (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
     return manifest
+
+
+def export_result(value, path: str, fmt: str) -> None:
+    """The ⬇ export of `__result__` when it holds a MESH (mesh lane, or a list
+    mixing meshes and solids): build123d's exporters only take B-Rep
+    ('Mesh' object has no attribute 'wrapped'). STL/glTF: every triangle in
+    one file (trimesh); STEP: the B-Rep part only, else a clear error."""
+    import trimesh
+    items = [v for v in _flatten(value, []) if not _is_point(v)]
+    meshes = [v.tm for v in items if _is_mesh(v)]
+    breps = [v for v in items if not _is_mesh(v)]
+    if fmt == "step":
+        if not breps:
+            raise RuntimeError("the result is a mesh: STEP needs a B-Rep "
+                               "(export stl/3mf, or Mesh To Solid first)")
+        from build123d import Compound, export_step
+        export_step(breps[0] if len(breps) == 1 and getattr(breps[0], "parent", None) is None
+                    else Compound(breps), path)
+        return
+    parts = meshes + [_mesh_of("brep", b) for b in breps]
+    tm = parts[0] if len(parts) == 1 else trimesh.util.concatenate(parts)
+    tm.export(path, file_type="glb" if fmt == "gltf" else fmt)
