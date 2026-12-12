@@ -25,6 +25,11 @@ from .graph import Graph
 from .job_files import atomic_copy, atomic_write, cleanup_runs, run_dir
 from .transpiler import Transpiler, transpile
 
+# One run's budget, for execute AND every export (an export runs the same graph:
+# a shorter budget there made a graph that executes in 150 s impossible to
+# export). Big graphs (porta-doccino montato) need more than the old 120 s.
+EXEC_TIMEOUT = int(os.environ.get("NOODLE_EXEC_TIMEOUT", "300"))
+
 # Marker the transpiler appends to each statement (see transpiler._annot).
 _NODE_MARK = re.compile(r"# @node:(\S+) \(([^)]*)\)")
 _TB_FRAME = re.compile(r'File "[^"]*_run\.py", line (\d+)')
@@ -569,16 +574,20 @@ def execute_code(code: str, workdir: Path, timeout: int = 120,
         cleanup_runs(workdir)
 
 
-def execute_graph(graph: Graph, workdir: Path, timeout: int = 120,
+def execute_graph(graph: Graph, workdir: Path, timeout: int | None = None,
                   quality: str = "live", write_stl: bool = True,
                   run_id: str | None = None) -> dict:
     """Transpile + execute a graph end-to-end. memo=True: on the warm worker,
     nodes whose content hash is unchanged are restored from the persistent
-    cache (shapes AND preview meshes) — only the dirty subtree re-runs."""
-    code = transpile(graph, memo=True)
-    result = execute_code(code, workdir, timeout=timeout, quality=quality,
-                          write_stl=write_stl, run_id=run_id,
+    cache (shapes AND preview meshes) — only the dirty subtree re-runs.
+    `uncacheable` = {node: why} for the nodes the cache cannot hold."""
+    t = Transpiler(graph, memo=True)
+    code = t.run()
+    result = execute_code(code, workdir, timeout=timeout or EXEC_TIMEOUT,
+                          quality=quality, write_stl=write_stl, run_id=run_id,
                           graph_key=_graph_key(graph))
+    if t.uncacheable:
+        result["uncacheable"] = dict(t.uncacheable)
     # Soft findings (cad_nodes/lint.py) ride along; they never fail a run.
     try:
         from .lint import lint_graph
@@ -745,7 +754,7 @@ with open(@@OUT@@, "w") as _f:
 
 
 def measure_graph(graph: Graph, workdir: Path, queries: list[dict],
-                  timeout: int = 120) -> dict:
+                  timeout: int | None = None) -> dict:
     """Geometry facts about node outputs (see cad_nodes/measure.py): run the
     graph (memo: nearly free right after an execute) and answer `queries`
     ({"op": props|interference|distance|section|probe|summary, …}) against the
@@ -771,7 +780,7 @@ def measure_graph(graph: Graph, workdir: Path, queries: list[dict],
         vals = ", ".join(f"{k!r}: {v}" for k, v in exprs.items())
         data = _run_json(code + _MEASURE_EPILOGUE.format(
             repo_root=_REPO_ROOT, vals=vals, queries=json.dumps(ok), nodes=nodes),
-            workdir, "measure", timeout)
+            workdir, "measure", timeout or EXEC_TIMEOUT)
     else:
         data = {"success": True, "results": []}
     if not data.get("success"):
@@ -857,7 +866,7 @@ _EXPORTERS = {
 
 
 def export_graph(graph: Graph, workdir: Path, fmt: str = "step",
-                 timeout: int = 120) -> Path:
+                 timeout: int | None = None) -> Path:
     """Transpile, execute and write `__result__` to a file in `fmt`."""
     fmt = fmt.lower()
     if fmt not in _EXPORTERS:
@@ -884,7 +893,7 @@ def export_graph(graph: Graph, workdir: Path, fmt: str = "step",
     script_path.write_text(script)
 
     try:
-        res = _run_script(script_path, workdir.resolve(), timeout)
+        res = _run_script(script_path, workdir.resolve(), timeout or EXEC_TIMEOUT)
         if res.get('timeout') or res.get('error') or not out_path.exists():
             raise RuntimeError(f"Export failed: {res.get('error') or 'timeout / no output'}")
         atomic_copy(out_path, workdir / out_path.name)
@@ -905,7 +914,7 @@ _bake({{_k: _export_pose(_v) for _k, _v in __previews__.items()}},
 
 
 def export_bundle(graph: Graph, workdir: Path, labels: dict | None = None,
-                  timeout: int = 180) -> tuple[Path, dict]:
+                  timeout: int | None = None) -> tuple[Path, dict]:
     """Bake every PREVIEWED node (what the viewport shows) to STEP + STL and zip
     them with a manifest.json. Returns (zip path inside the run dir, manifest).
     The zip is immutable, like export_graph's output: the caller copies it."""
@@ -924,7 +933,7 @@ def export_bundle(graph: Graph, workdir: Path, labels: dict | None = None,
         + _BAKE_EPILOGUE.format(repo_root=_REPO_ROOT, outdir=str(outdir),
                                 labels=labels or {}))
     try:
-        res = _run_script(script_path, workdir, timeout)
+        res = _run_script(script_path, workdir, timeout or EXEC_TIMEOUT)
         man_path = outdir / "manifest.json"
         if res.get('timeout') or res.get('error') or not man_path.exists():
             raise RuntimeError(f"Bake failed: {(res.get('error') or 'timeout / no output')[-600:]}")

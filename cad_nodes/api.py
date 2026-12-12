@@ -1068,7 +1068,7 @@ def summarize_execute(result: dict, include_code: bool = False,
         return result                     # an api-level failure (_safe), as is
     out = {"success": bool(result.get("success"))}
     for k in ("errors", "error_detail", "node_errors", "warnings", "overrides",
-              "override_notes"):
+              "override_notes", "uncacheable"):
         if result.get(k):
             out[k] = result[k]
     view = result.get("view")
@@ -1105,7 +1105,7 @@ def get_code_map(store: GraphStore, graph_id: str) -> dict:
     return {"code": code, "params": params}
 
 
-def execute(store: GraphStore, graph_id: str, timeout: int = 120,
+def execute(store: GraphStore, graph_id: str, timeout: Optional[int] = None,
             overrides: Optional[dict] = None) -> dict:
     """Run the graph. `overrides={node_id_or_title: {param: value}}` runs it
     with those params changed IN MEMORY ONLY — validated exactly like

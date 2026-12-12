@@ -133,9 +133,10 @@ _LOG_SEQ = itertools.count(1)
 _LOG_LOCK = threading.Lock()
 
 # A progress stream with nothing to say for this long gives up, so an editor tab left
-# open overnight doesn't hold a generator forever. Comfortably longer than the 120s
-# execute timeout, so a slow-but-alive run is never cut off mid-flight.
-_PROGRESS_MAX_IDLE = 180.0
+# open overnight doesn't hold a generator forever. Comfortably longer than the
+# execute timeout (executor.EXEC_TIMEOUT, 300 s by default), so a slow-but-alive
+# run is never cut off mid-flight.
+_PROGRESS_MAX_IDLE = 360.0
 
 logger = logging.getLogger("noodle")
 
@@ -1732,6 +1733,8 @@ async def execute_graph_project(name: str, run: str | None = None,
         # them on the nodes as cost badges (cache hit vs real re-run).
         "node_timings": result.get("node_timings", {}),
         "node_cached": result.get("node_cached", []),
+        # {node: why} for the nodes the memo cache cannot hold (they re-run every time)
+        "uncacheable": result.get("uncacheable", {}),
         # Always offered — /download regenerates the STL on demand if it's stale.
         "stl": f"/api/projects/{name}/download",
     }

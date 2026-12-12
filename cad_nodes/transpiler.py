@@ -235,7 +235,7 @@ try:
 except NameError:
     __MEMO__ = None
 
-_MEMO_CAP = 256      # LRU entries (node outputs + preview meshes + views)
+_MEMO_CAP = 1024     # LRU entries (node outputs + preview meshes + views + CodeBlock sections)
 
 # Live progress. The executor points __PROGRESS_PATH__ at a per-run NDJSON file
 # (see executor.build_script) and the editor tails it WHILE the run is still going,
@@ -6257,7 +6257,46 @@ def _cb_pick(_v, _n):
     return _v if _n == 'result' else None
 
 
-def _cb_where(_e, _fn, _dropped=(), _nbody=0):
+def _cbm_copy(_v, _d=0):
+    \"\"\"A copy of a CodeBlock section's value safe to hand out or keep: lists,
+    tuples, dicts and sets are rebuilt, a build123d shape gets its own wrapper
+    over the same geometry (so .move()/.locate()/label on it touch only the
+    copy). Anything else (numbers, strings, functions, meshes) as is.\"\"\"
+    if _d > 4:
+        return _v
+    if isinstance(_v, list):
+        return [_cbm_copy(_x, _d + 1) for _x in _v]
+    if isinstance(_v, tuple) and type(_v) is tuple:
+        return tuple(_cbm_copy(_x, _d + 1) for _x in _v)
+    if isinstance(_v, dict) and type(_v) is dict:
+        return {_k: _cbm_copy(_x, _d + 1) for _k, _x in _v.items()}
+    if isinstance(_v, set):
+        return set(_v)
+    from build123d import Shape as _B3Shape
+    if isinstance(_v, _B3Shape):
+        try:
+            return _copy.copy(_v)
+        except Exception:
+            return _v
+    return _v
+
+
+def _cbm_save(_loc, _names):
+    return {_n: _cbm_copy(_loc[_n]) for _n in _names if _n in _loc}
+
+
+def _cbm_load(_v):
+    return _cbm_copy(_v)
+
+
+__cbmemo__ = {"hit": 0, "miss": 0}
+
+
+def _cbm_stat(_hit):
+    __cbmemo__["hit" if _hit else "miss"] += 1
+
+
+def _cb_where(_e, _fn, _dropped=(), _nbody=0, _lmap=None):
     \"\"\"' (CodeBlock line N)' for an exception raised inside CodeBlock function
     `_fn`: the deepest traceback frame inside the block's body, mapped back to
     the line the user wrote (undoing the dropped param-declaration lines). ''
@@ -6277,6 +6316,12 @@ def _cb_where(_e, _fn, _dropped=(), _nbody=0):
         _tb = _tb.tb_next
     if _k is None:
         return ''
+    if _lmap:
+        _o = None
+        while _o is None and _k >= 1:
+            _o = _lmap[min(_k, len(_lmap)) - 1]
+            _k -= 1
+        return f' (CodeBlock line {_o})' if _o else ''
     for _d in _dropped:
         if _d <= _k:
             _k += 1
@@ -7861,6 +7906,80 @@ _MEMO_SIDEFX = ("_panel(", "_probe(", "_gate(", "_out(", "export_", "_export",
 # rest pose: drawn by itself it stays behind while the joint it marks moves on.
 _GEOMETRY_CARRIERS = {"Joint", "Pin"}
 _MEMO_NONDET = ("import_", "open(", "random.")
+# Of those, the ones that only READ FILES: keyable after all, by the content of
+# the files they can reach (see _file_sig). A CodeBlock reading its SVGs with
+# open(_ASSET + nome) used to make all 52 nodes of porta-doccino-barca
+# uncacheable (every run ~100 s); now its key carries the files' sha.
+_MEMO_FILE_READ = ("import_", "open(")
+_MEMO_REASON = {"random.": "usa random. (non deterministico)",
+                "import_": "legge un file (import_*) che non si riesce a firmare",
+                "open(": "legge un file (open) che non si riesce a firmare"}
+_STR_LIT = re.compile(r"""(?:'([^'\n]{1,300})'|"([^"\n]{1,300})")""")
+_SIG_FILE_MAX = 400            # files hashed per directory (a folder of scans: enough)
+_SIG_CACHE: dict = {}          # (path, size, mtime_ns) -> sha1 of the content
+
+
+def _sha_file(f) -> str:
+    st = f.stat()
+    k = (str(f), st.st_size, st.st_mtime_ns)
+    h = _SIG_CACHE.get(k)
+    if h is None:
+        h = hashlib.sha1(f.read_bytes()).hexdigest()[:16]
+        if len(_SIG_CACHE) > 4096:
+            _SIG_CACHE.clear()
+        _SIG_CACHE[k] = h
+    return h
+
+
+def _file_sig(text: str, project: str | None) -> str | None:
+    """A content signature of every file a node can read: the project's
+    `assets/` folder, plus each string literal in its code that names an
+    existing file or folder (absolute, or relative to the project dir — the
+    worker's cwd). sha1 of the CONTENTS (cached by size+mtime), so a copied or
+    re-saved identical file keeps the cache and an edited one invalidates it.
+    None when nothing can be signed (then the node stays uncacheable)."""
+    from pathlib import Path
+    try:
+        from .store import DEFAULT_ROOT
+        root = Path(DEFAULT_ROOT)
+    except Exception:  # noqa: BLE001
+        return None
+    proj = None
+    if project:
+        try:
+            from .store import validate_graph_id
+            proj = root / validate_graph_id(project)
+        except Exception:  # noqa: BLE001
+            proj = None
+    targets = []
+    if proj is not None:
+        targets.append(proj / "assets")
+    for m in _STR_LIT.finditer(text):
+        lit = m.group(1) or m.group(2)
+        if not lit or "{" in lit or lit.startswith(("http:", "https:")):
+            continue
+        try:
+            cand = Path(lit) if lit.startswith("/") else (proj / lit if proj else None)
+            if cand is not None and cand.exists():
+                targets.append(cand)
+        except (OSError, ValueError):
+            continue
+    parts = []
+    try:
+        for t in dict.fromkeys(targets):
+            if t.is_dir():
+                files = sorted(f for f in t.iterdir() if f.is_file())[:_SIG_FILE_MAX]
+                parts += [f"{f}={_sha_file(f)}" for f in files]
+                parts.append(f"{t}/")
+            elif t.is_file():
+                parts.append(f"{t}={_sha_file(t)}")
+    except OSError:
+        return None
+    if not parts:
+        # nothing found to sign: fine for a real project (its assets/ is just
+        # empty), not for a graph with no project dir to look in
+        return "nofiles" if proj is not None and proj.is_dir() else None
+    return hashlib.sha1("\n".join(parts).encode()).hexdigest()[:16]
 
 
 class Transpiler:
@@ -7876,6 +7995,11 @@ class Transpiler:
         # (node_id, output-socket name) -> var, for the rare node that emits
         # DISTINCT expressions per output (e.g. CenterOfMass: center + volume).
         self.out_var_of: dict[tuple, str] = {}
+        # node id -> why it has no memo key (memo mode): surfaced by execute as
+        # `uncacheable`, so a slow graph says WHICH node keeps it from caching.
+        self.uncacheable: dict[str, str] = {}
+        self._var_node: dict[str, str] = {}
+        self._uncache_root: dict[str, str] = {}
         self._counter = 0
         # Source-map instrumentation (off unless run(emit_map=True)).
         self._emit_map = False
@@ -7930,6 +8054,7 @@ class Transpiler:
         self._counter += 1
         var = f"{prefix}{self._counter}"
         self.var_of[node_id] = var
+        self._var_node[var] = node_id
         return var
 
     def _src_expr(self, fn: str, fs: str) -> str:
@@ -8019,10 +8144,18 @@ class Transpiler:
         # the cached shape (and the mesh cache keeps its key).
         core = [bl for bl in body if not bl.startswith("__previews__[")]
         text = "\n".join(core) + "\n" + key_src
-        if any(m in text for m in _MEMO_NONDET):
+        bad = [m for m in _MEMO_NONDET if m in text]
+        if bad and all(m in _MEMO_FILE_READ for m in bad):
+            sig = _file_sig(text, getattr(self.graph, "name", None))
+            if sig is not None:
+                text += f"\n#files:{sig}"      # the files' content is in the key
+                bad = []
+        if bad:
+            self.uncacheable[node.id] = _MEMO_REASON[bad[0]]
             return None, False
         own = {v: f"@o{i}" for i, v in enumerate(outs)}
         poisoned = False
+        culprit = []
 
         def sub(m: re.Match) -> str:
             nonlocal poisoned
@@ -8039,11 +8172,18 @@ class Transpiler:
             k = self._var_key.get(v)
             if k is None:           # upstream not cacheable -> neither are we
                 poisoned = True
+                culprit.append(self._var_node.get(v) or next(
+                    (n for (n, _s), vv in self.out_var_of.items() if vv == v), v))
                 return "@x"
             return k
 
         norm = _MEMO_VAR.sub(sub, text)
         if poisoned:
+            root = self._uncache_root.get(culprit[0], culprit[0])
+            self._uncache_root[node.id] = root
+            why = self.uncacheable.get(root, "")
+            self.uncacheable[node.id] = (f"a monte non cacheabile: {root}"
+                                         + (f" ({why})" if why and not why.startswith("a monte") else ""))
             return None, False
         key = hashlib.sha1(norm.encode()).hexdigest()[:16]
         for i, v in enumerate(outs):
@@ -8358,7 +8498,11 @@ class Transpiler:
             msg = f"{bad['message']} (CodeBlock {where})"
             lines.append(f"    raise SyntaxError({msg!r})")
             body_lines, orig = [], []
-        else:
+        lmap = None
+        if bad is None and self._memo and not fan and not self._emit_map:
+            body_lines, lmap = self._cb_section_memo(node, user_code, body_lines, orig,
+                                                     names, call_arg, ndef, inputs)
+        if bad is None:
             for raw in body_lines:
                 lines.append("    " + raw)
             if not body_lines:
@@ -8398,8 +8542,50 @@ class Transpiler:
             body.append(f"__previews__[{node.id!r}] = {preview}")
         # The def lines live outside the guarded body: hash the user code too,
         # so editing the block's code invalidates its cache entry.
-        where = f"_cb_where(_e, {fn!r}, {_dropped_lines(orig)!r}, {len(body_lines)})"
+        if lmap is not None:
+            where = f"_cb_where(_e, {fn!r}, (), {len(body_lines)}, {tuple(lmap)!r})"
+        else:
+            where = f"_cb_where(_e, {fn!r}, {_dropped_lines(orig)!r}, {len(body_lines)})"
         self._guard(lines, body, node, key_src=user_code, err_suffix=where)
+
+    def _cb_token(self, expr: str):
+        """A stable identity for a CodeBlock argument's value: the literal
+        itself, or — for a wired value — the memo keys of the vars it reads
+        (None when one of them has no key)."""
+        bad = False
+
+        def sub(m):
+            nonlocal bad
+            k = self._var_key.get(m.group(0))
+            if k is None:
+                bad = True
+                return "@x"
+            return k
+        out = _MEMO_VAR.sub(sub, expr)
+        return None if bad else out
+
+    def _cb_section_memo(self, node, user_code, body_lines, orig, names, call_arg,
+                         ndef, inputs):
+        """(body, line map | None): the block's body with each section range
+        behind its own memo entry (cad_nodes/cbmemo.py) — or unchanged."""
+        from . import cbmemo
+        if not cbmemo.enabled(user_code):
+            return body_lines, None
+        extra = ""
+        if any(m in user_code for m in _MEMO_FILE_READ):
+            sig = _file_sig(user_code, getattr(self.graph, "name", None))
+            if sig is None:
+                return body_lines, None
+            extra = "files:" + sig
+        tokens = {s.name: self._cb_token(inputs.get(s.name, "None")) for s in ndef.inputs}
+        tokens.update({n: self._cb_token(call_arg[n]) for n in names})
+        try:
+            chunks = cbmemo.plan(body_lines, user_code, tokens, extra)
+        except Exception:  # noqa: BLE001 — an analysis bug must never break a run
+            return body_lines, None
+        if not chunks or not any(c["wrap"] for c in chunks):
+            return body_lines, None
+        return cbmemo.rewrite(body_lines, orig, chunks)
 
     def _cast(self, src, sock, var: str) -> str:
         """Auto-apply a boundary cast when the effective upstream type needs one to

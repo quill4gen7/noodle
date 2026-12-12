@@ -86,7 +86,8 @@ def test_keys_survive_var_renumbering():
 
 
 def test_import_poisons_lineage():
-    """A file-reading node is non-deterministic (the file can change on disk):
+    """A file-reading node whose files cannot be signed (no project dir to look
+    in — see test_memo_files_sections for the signed case) is non-deterministic:
     no key for it NOR for anything downstream of it."""
     g = Graph.from_dict({
         "nodes": [
