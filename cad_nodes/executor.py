@@ -1194,3 +1194,152 @@ def operand_meshes(graph: Graph, node_ids: list[str], workdir: Path,
         "node_errors": {k: v for k, v in (res.get("node_errors") or {}).items() if k in keep},
         "error": None if res.get("success") else res.get("errors"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Pieces: one file per body + checks (cad_nodes/pieces.py) — export_pieces and
+# the snapshot's checks. The run is a normal one (memo, view.json in the run
+# dir) with an epilogue; publish=False keeps the project's live view as it was.
+# ---------------------------------------------------------------------------
+_PIECES_EPILOGUE = """
+
+# --- pieces (injected by executor) ---
+import sys as _sys, json as _json
+_sys.path.insert(0, {repo_root!r})
+try:
+    from cad_nodes.pieces import export_pieces as _xp
+    _pman = _xp([{specs}], {outdir!r}, {fmt!r}, {split_max!r},
+                memo=globals().get("__MEMO__"), hashes=globals().get("__hashes__"),
+                errors=__errors__, inter_budget={budget!r})
+except Exception as _e:
+    import traceback as _tb
+    _pman = {{"error": f"{{type(_e).__name__}}: {{_e}}", "trace": _tb.format_exc()[-1500:]}}
+with open({man!r}, "w") as _f:
+    _json.dump(_pman, _f)
+"""
+
+
+def piece_specs(graph: Graph, t: Transpiler, refs: list[str] | None) -> list[tuple]:
+    """[(node id, output|None, title, var)] for `refs` ("node", "node.output",
+    id or title) or, with refs=None, for every node the viewport draws. A
+    CodeBlock named without an output gives one piece per GEOMETRY output it
+    declares (`result` only when it declares none)."""
+    from . import catalog
+    from .graph import codeblock_output
+    from .transpiler import _PREVIEWABLE
+
+    def title_of(n):
+        if n.title:
+            return n.title
+        try:
+            return catalog.get(n.type).label or n.type
+        except KeyError:
+            return n.type
+
+    def find(ref):
+        for n in graph.nodes:
+            if n.id == ref:
+                return n
+        hits = [n for n in graph.nodes if n.title == ref]
+        if len(hits) > 1:
+            raise ValueError(f"titolo {ref!r} ambiguo ({', '.join(n.id for n in hits)}): usa l'id")
+        return hits[0] if hits else None
+
+    def whole(n):
+        outs = [(s, v) for (nid, s), v in t.out_var_of.items() if nid == n.id and s != "result"]
+        if n.type == "CodeBlock" and outs:
+            geo = [(s, v) for s, v in outs
+                   if (codeblock_output(n, s) or {}).get("type") in _PREVIEWABLE]
+            if geo:
+                return [(n.id, s, title_of(n), v) for s, v in geo]
+        var = t.out_var_of.get((n.id, "result")) or t.var_of.get(n.id)
+        if var is None:
+            raise ValueError(f"{n.id} ({n.type}) non ha un valore suo (in un gruppo, bypass o un sink)")
+        return [(n.id, None, title_of(n), var)]
+
+    specs: list[tuple] = []
+    if refs is None:
+        for n in graph.nodes:
+            if n.parent is not None or n.type in ("Note", "RefImage"):
+                continue
+            try:
+                ndef = catalog.get(n.type)
+            except KeyError:
+                continue
+            if t._previewed(n, ndef) and n.id in t.var_of:
+                try:
+                    specs += whole(n)
+                except ValueError:
+                    continue
+        return specs
+    for ref in refs:
+        ref = str(ref).strip()
+        n = find(ref)
+        out = None
+        if n is None and "." in ref:
+            head, out = ref.rsplit(".", 1)
+            n = find(head)
+        if n is None:
+            raise ValueError(f"nessun nodo {ref!r} (id o titolo, «nodo.uscita» per un'uscita nominata)")
+        if out is None:
+            specs += whole(n)
+            continue
+        if catalog.get(n.type).output(out) is None and codeblock_output(n, out) is None:
+            raise ValueError(f"{ref}: {n.type} {n.id} non ha l'uscita {out!r}")
+        var = t.out_var_of.get((n.id, out)) or t.var_of.get(n.id)
+        if var is None:
+            raise ValueError(f"{ref}: nessun valore")
+        specs.append((n.id, out, title_of(n), var))
+    seen, uniq = set(), []
+    for s in specs:
+        if (s[0], s[1]) not in seen:
+            seen.add((s[0], s[1]))
+            uniq.append(s)
+    return uniq
+
+
+def run_pieces(graph: Graph, workdir: Path, refs: list[str] | None,
+               write: bool = True, fmt: str = "stl", split_max: int = 12,
+               timeout: int | None = None, publish: bool = False,
+               only_pieces: bool = True, inter_budget: float = 40.0,
+               write_stl: bool = False) -> tuple[dict, dict]:
+    """Run the graph with ONLY the requested pieces drawn (their eyes on, the
+    rest off — so the view is exactly what was exported) and export them
+    (write=True: into <run dir>/pieces, `res["pieces_dir"]`) or only check
+    them. only_pieces=False keeps the graph's own eyes (a snapshot).
+    Returns (execute result, pieces manifest)."""
+    t0 = Transpiler(graph, memo=True)
+    t0.run()
+    specs0 = piece_specs(graph, t0, refs)
+    if not specs0:
+        raise ValueError("niente da esportare: nessun nodo in anteprima (o nodes=[] vuoto)")
+    want = {s[0] for s in specs0}
+    d = graph.to_dict()
+    if only_pieces:
+        for n in d["nodes"]:
+            n["preview"] = n["id"] in want
+    g1 = Graph.from_dict(d)
+    t = Transpiler(g1, memo=True)
+    code = t.run()
+    names = [f"{s[0]}.{s[1]}" if s[1] else s[0] for s in specs0]
+    specs = piece_specs(g1, t, names)
+    workdir = workdir.resolve()
+    run_id = uuid.uuid4().hex
+    man_path = run_dir(workdir, run_id) / "pieces.json"
+    outdir = run_dir(workdir, run_id) / "pieces" if write else None
+    body = ", ".join(f"({nid!r}, {out!r}, {title!r}, _export_pose(globals().get({var!r})))"
+                     for nid, out, title, var in specs)
+    code_run = code + _PIECES_EPILOGUE.format(
+        repo_root=_REPO_ROOT, specs=body, outdir=str(outdir) if outdir else None,
+        fmt=fmt, split_max=int(split_max), man=str(man_path), budget=float(inter_budget))
+    res = execute_code(code_run, workdir, timeout=timeout or EXEC_TIMEOUT, write_stl=write_stl,
+                       run_id=run_id, graph_key=_graph_key(g1), publish=publish)
+    if t.uncacheable:
+        res["uncacheable"] = dict(t.uncacheable)
+    try:
+        manifest = json.loads(man_path.read_text())
+    except (OSError, ValueError):
+        manifest = {"error": res.get("errors") or "the run wrote no manifest"}
+    res["graph_used"] = g1
+    res["pieces_dir"] = str(outdir) if outdir else None
+    return res, manifest

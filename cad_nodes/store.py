@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 from .graph import Graph
@@ -646,6 +647,102 @@ class GraphStore:
         """view 0 = the main picture (the last view); k >= 1 = the k-th other view."""
         name = validate_note_id(note_id) + (f".v{int(view)}" if view else "")
         return self.gen_notes_dir(graph_id, gen) / f"{name}.jpg"
+
+    # `exports/<stamp>/`: every export made from (or creating) this gen — the
+    # files, its manifest.json and the zip. Beside the gen like tags.json: the
+    # gen's view/graph/meta stay immutable.
+    GEN_EXPORTS = "exports"
+    _STAMP_RE = re.compile(r"^\d{8}-\d{6}(?:-\d+)?$")
+
+    def gen_export_dir(self, graph_id: str, gen: str, stamp: str | None = None) -> Path:
+        d = self.gen_dir(graph_id, gen)
+        if not (d / "meta.json").exists():
+            raise KeyError(f"No generation {gen!r} in {graph_id!r}")
+        root = d / self.GEN_EXPORTS
+        if stamp is not None:
+            if not self._STAMP_RE.fullmatch(stamp):
+                raise ValueError(f"bad export id {stamp!r}")
+            return root / stamp
+        root.mkdir(exist_ok=True)
+        base = time.strftime("%Y%m%d-%H%M%S")
+        n = 0
+        while True:                       # mkdir = the atomic claim on the stamp
+            cand = root / (base if n == 0 else f"{base}-{n}")
+            try:
+                cand.mkdir()
+                return cand
+            except FileExistsError:
+                n += 1
+
+    def list_gen_exports(self, graph_id: str, gen: str) -> list[dict]:
+        d = self.gen_dir(graph_id, gen)
+        if not (d / "meta.json").exists():
+            raise KeyError(f"No generation {gen!r} in {graph_id!r}")
+        root = d / self.GEN_EXPORTS
+        out = []
+        if root.is_dir():
+            for e in sorted(root.iterdir(), reverse=True):
+                if not (e.is_dir() and self._STAMP_RE.fullmatch(e.name)):
+                    continue
+                try:
+                    man = json.loads((e / "manifest.json").read_text())
+                except (OSError, ValueError):
+                    continue
+                out.append({"export": e.name, "manifest": man,
+                            "files": sorted(f.name for f in e.iterdir() if f.is_file())})
+        return out
+
+    # --- forks: a copy of a graph (or of a gen's frozen graph) as a new project
+    def fork(self, graph_id: str, new_id: str, from_gen: str = "") -> dict:
+        """Copy `graph_id` (its graph.json, or gens/<from_gen>/graph.json) and
+        its assets/ into a NEW project `new_id`; meta.json says where it came
+        from: fork_of {graph, gen, version, created}. Gens are not copied."""
+        import datetime
+        validate_graph_id(new_id)
+        if self.exists(new_id):
+            raise ValueError(f"project {new_id!r} already exists")
+        if from_gen:
+            gdict = self.load_gen(graph_id, from_gen, "graph")
+            version = self.load_gen(graph_id, from_gen, "meta").get("version")
+        else:
+            gpath = self.dir(graph_id) / "graph.json"
+            if not gpath.exists():
+                raise KeyError(f"No graph {graph_id!r}")
+            gdict = json.loads(gpath.read_text())
+            version = self.version(graph_id)
+        gdict = {**gdict, "name": new_id}
+        d = self.dir(new_id)
+        d.mkdir(parents=True, exist_ok=True)
+        src_assets = self.dir(graph_id) / "assets"
+        if src_assets.is_dir():
+            shutil.copytree(src_assets, d / "assets", dirs_exist_ok=True)
+        new_version = write_graph(d / "graph.json", json.dumps(gdict, indent=2))
+        meta = {}
+        try:
+            meta = json.loads((self.dir(graph_id) / "meta.json").read_text())
+        except (OSError, ValueError):
+            pass
+        fork_of = {"graph": graph_id, "gen": from_gen or None, "version": version,
+                   "created": datetime.datetime.now().isoformat(timespec="seconds")}
+        meta = {"backend": "nodegraph", "description": meta.get("description", ""),
+                "fork_of": fork_of}
+        atomic_write(d / "meta.json", json.dumps(meta, indent=2))
+        return {"graph": new_id, "version": new_version, "fork_of": fork_of}
+
+    def meta(self, graph_id: str) -> dict:
+        try:
+            return json.loads((self.dir(graph_id) / "meta.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def lineage(self) -> dict:
+        """{graph: fork_of} for every project that is a fork."""
+        out = {}
+        for gid in self.list():
+            f = self.meta(gid).get("fork_of")
+            if f:
+                out[gid] = f
+        return out
 
     def load_gen(self, graph_id: str, gen: str, part: str) -> dict:
         """One file of a generation: part is view | graph | meta."""

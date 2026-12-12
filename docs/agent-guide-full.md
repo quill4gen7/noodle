@@ -297,9 +297,17 @@ cad_nodes/
                        transpile(memo=True) — the execute path ONLY, /ui code stays
                        clean — wraps each cacheable node in _memo_get/_memo_put
                        keyed by a content hash (params+code+upstream keys, immune
-                       to var renumbering); non-deterministic nodes (Import*,
-                       open(), random.) poison their lineage, display/export
-                       side-effect nodes stay keyed but re-run. tests/test_memo.py.
+                       to var renumbering); non-deterministic nodes (random.)
+                       poison their lineage, display/export side-effect nodes
+                       stay keyed but re-run. File READS (Import*, open()) are
+                       keyed by the sha of the files they can reach (_file_sig:
+                       the project's assets/ + path literals, names+contents, so
+                       a fork with the same assets shares the cache); no project
+                       dir to look in = still poisoned. Transpiler.uncacheable =
+                       {node: why}, returned by execute as `uncacheable`. A
+                       CodeBlock's SECTION ranges get their own entries
+                       (cad_nodes/cbmemo.py, §9e-bis). tests/test_memo.py,
+                       tests/test_memo_files_sections.py.
                        In memo mode each node also brackets itself in `_ev()`
                        (PREAMBLE): a start/end NDJSON line appended+flushed to
                        __PROGRESS_PATH__ = the workdir's progress.jsonl (injected by
@@ -340,7 +348,8 @@ cad_nodes/
                        run filled RAM+swap and froze the whole machine (mini PC and
                        gpunix, power pulled); the containers have no memory limit.
   worker.py / mesh_extractor.py   the subprocess + meshing. The warm worker owns
-                       the persistent __MEMO__ store (LRU 256: node outputs,
+                       the persistent __MEMO__ store (LRU 1024: node outputs,
+                       CodeBlock sections, piece checks,
                        preview meshes, view stats) — on a repeat run only the
                        dirty subtree re-executes/re-meshes (~8.5s -> ~0.5s on the
                        lego brick; cache dies with the worker = ⚙ warm toggle).
@@ -2617,8 +2626,10 @@ happens on release (`liveFire` holds while `cbtHolding()`).
 
 ## 9d. Exports — the bake bundle and the per-workflow index
 
+(For agents and fetta the export is §9g — pieces, checks, a gen per export.)
+
 **The 📦 bake** (`⬇ Export` in the editor, default choice; `⬇ STEP+STL` on each home
-card; `POST /api/graph/{name}/export/bundle`; `api.export_all`; MCP `cad_export_all`)
+card; `POST /api/graph/{name}/export/bundle`; `api.export_all`)
 exports what the viewport SHOWS, not `__result__`: every entry of `__previews__` (the
 one dict `Transpiler._previewed` fills) becomes `NN_<title>_<id>.step` + `.stl`, zipped
 with a `manifest.json`. Runtime in `cad_nodes/bake.py` (runs in the worker). It bakes the
@@ -2688,6 +2699,78 @@ instead noodle READS the block. `cad_nodes/sections.py` (pure `ast`, no build123
   selection), colour by kind, dashed = unused, ⏱ Misura, per-section code, uses /
   used by / values, ▶ Anteprima in its own CadViewer, ✎ Nel codice selects the lines.
   It saves the canvas first (the analysis reads the saved block).
-- Next steps (not built): edit a section's lines from its node; per-section memo
-  so a change re-runs from that section on; explode into real wired CodeBlocks.
+- Next steps (not built): edit a section's lines from its node; explode into
+  real wired CodeBlocks.
 - Tests: `tests/test_sections.py` (analysis), `tests/test_sections_run.py` (image).
+
+## 9e-bis. Memo per section — a CodeBlock re-runs only what a change reaches
+
+`cad_nodes/cbmemo.py` (pure `ast`), called from `Transpiler._cb_section_memo` in
+memo mode (not for a fanned-out block, not in the /ui code view). The body is cut
+into the contiguous ranges of its ▦ sections; each range that calls something
+becomes `_cbm = _memo_get('cbs:<key>')` / run + `_memo_put(…, _cbm_save(locals(),
+names))` / else restore. The key = sha1 of the range's text + for every name it
+reads WHO made that value: the key of the range that last wrote it, the call-site
+literal of a `#@param`, the memo key of a wire (`_cb_token`), and for a helper it
+calls the helper's own source AND its free variables at the call site (bound when
+it runs). Writes = top-level binds + in-place changes (`x.append`, `x.move`,
+`x[i] =`, `x.attr =`, the free names a called helper mutates). `_cbm_save` /
+`_cbm_load` (PREAMBLE) COPY lists/dicts and give each build123d shape its own
+wrapper, so a later `x.move()` cannot reach into the store (shapes share the
+TShape: cheap). Not wrapped (runs, still keyed): no call, `print`/`_panel`/export
+side effects, a multi-line string token (re-indenting would change it), mutating a
+name the block never binds. No key (and what reads it re-runs): `random.`,
+`global`/`nonlocal`, top-level `return`/`del`, `locals()`/`exec`/`eval`, the
+sections/trace instrumentation. Off: `#@nomemo` in the block, or
+`NOODLE_CB_MEMO=0`. Error lines map back through `_cb_where(…, _lmap)`.
+Measured on porta-doccino-barca (1118 lines, 8 sections): cold 93 s, same run
+again 4.6 s (whole graph cached), `h_motivo`+`motivo_testa`+`montato` changed →
+codeblock_1 8.5 s (2 of 8 ranges re-run), result identical to a cold run.
+
+## 9g. Pieces — export one file per body, checked, versioned (gens + forks)
+
+quill: «salva sempre per ogni esportazione il grafo che l'ha generata, le chat
+sono volatili». `api.export_pieces` (REST `POST /api/graph/{g}/export/pieces`,
+MCP `cad_export_pieces`; `cad_export` and `cad_export_all` go through it):
+
+- **What**: `nodes` = refs (`id`, title, `node.output`), default = what the
+  viewport draws (`executor.piece_specs`: a CodeBlock without an output → one
+  piece per GEOMETRY `#@out`; `result` only if it declares none). The run sets
+  the eyes of exactly those nodes (the gen's view = what was exported) and
+  appends `_PIECES_EPILOGUE` → `cad_nodes/pieces.py` in the worker.
+- **One file per body**: a value is flattened, B-Rep split into solids, meshes
+  into islands; 2..`split` (12) bodies → `<name>_1, _2…`; more (a logo, a line
+  of text) stay one file with `bodies: n`. stl (B-Rep via export_stl, the
+  checks read back the file written) / step (B-Rep only) / 3mf (own writer: the
+  image has no lxml for trimesh's).
+- **Checks** per body: `is_valid`, `solids`, `watertight`, `open_edges`,
+  `nonmanifold_edges`, `degenerate_triangles` (area < 1e-10), `mesh_bodies`,
+  volume, bbox (the `_mesh_inspect` numbers, as data); `problems` in words.
+  Interference only between bodies whose bboxes overlap (exact B-Rep `&`, else
+  manifold3d on closed meshes), ≤ 60 pairs / 40 s. Checks and pair volumes are
+  memoised by node content key (`pcs:` / `pint:`), so re-exporting is ~2 s.
+  The same checks run on every `snapshot(run=True)` (`run_pieces(write=False,
+  only_pieces=False)`, 15 s interference budget): `checks` in the gen's meta,
+  problems as `warnings`.
+- **Versioning**: overrides are applied in memory only; a NEW gen freezes the
+  graph actually used (overrides applied, eyes on the exported nodes) with
+  `export: {nodes, fmt, overrides, parent_gen, by, snapshot}` — unless `gen` is
+  given without overrides (that gen is reused). Files + `manifest.json` + zip
+  in `gens/<gN>/exports/<YYYYmmdd-HHMMSS>/` (`store.gen_export_dir`, beside the
+  immutable gen like tags.json), zip also in `exports/` with an index line
+  (`via: "pieces"`). `GET …/gens/{gN}/exports`, `…/exports/{stamp}/{file}`.
+  Manifest: `{graph, gen, graph_version, overrides, parent_gen, created, label,
+  by, fmt, gen_reused, pieces: [{file, node, output, body, title, checks, bbox,
+  volume, problems?, bodies?}], interference, interference_stats, skipped,
+  warnings?}`.
+- **Forks** (`store.fork`, `POST /api/graph/{g}/fork {new_name, from_gen?}`,
+  `cad_fork_graph`): copy graph.json (or a gen's) + assets/ into a new project,
+  `meta.fork_of = {graph, gen, version, created}`; saving keeps meta keys (the
+  save route used to rewrite meta.json whole). `cad_list_graphs` →
+  `{graphs, forks}`, `cad_get_graph` → `fork_of` / `forks`, `/api/projects` →
+  `fork_of`.
+- `cad_screenshot(node="codeblock_1.vite", overrides=…)`: through a throw-away
+  project `tmp-shot-*` (assets symlinked, same memo keys), deleted after.
+- Budget: execute, measure and every export share `executor.EXEC_TIMEOUT`
+  (`NOODLE_EXEC_TIMEOUT`, default 300 s); progress streams give up after 360 s idle.
+- Tests: `tests/test_export_pieces.py`.

@@ -108,13 +108,13 @@ def test_the_api_validates_before_touching_the_graph():
 
 def test_http_and_mcp_take_vista_and_pass_it_on():
     route = SERVER.split('@app.get("/api/graph/{name}/screenshot")')[1].split("\n@app.")[0]
-    assert 'vista: str = "",' in route and "vista=vista)" in route
+    assert 'vista: str = "",' in route and "vista=vista" in route
     tool = MCP.split("async def cad_screenshot(")[1].split("\n@mcp.tool()")[0]
-    assert 'vista: str = ""' in tool and "vista=vista)" in tool
+    assert 'vista: str = ""' in tool and "vista=vista" in tool
     snap_route = SERVER.split('@app.post("/api/graph/{name}/snapshot")')[1].split("\n@app.")[0]
-    assert 'vista: str = ""' in snap_route and "vista=vista)" in snap_route
+    assert 'vista: str = ""' in snap_route and "vista=vista" in snap_route
     snap_tool = MCP.split("def cad_snapshot(")[1].split("\n@mcp.tool()")[0]
-    assert 'vista: str = ""' in snap_tool and "vista=vista)" in snap_tool
+    assert 'vista: str = ""' in snap_tool and "vista=vista" in snap_tool
 
 
 def test_the_help_documents_it():

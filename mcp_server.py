@@ -62,9 +62,21 @@ def cad_create_graph(name: str, description: str = "") -> str:
 
 
 @mcp.tool()
-def cad_list_graphs() -> list:
-    """List existing graph ids."""
-    return api.list_graphs(STORE)
+def cad_list_graphs() -> dict:
+    """List existing graphs: {graphs: [ids], forks: {id: fork_of}} — fork_of =
+    {graph, gen, version, created} of the graph (or gen) it was copied from
+    with cad_fork_graph."""
+    return api.graphs_with_lineage(STORE)
+
+
+@mcp.tool()
+def cad_fork_graph(graph_id: str, new_name: str, from_gen: str = "") -> dict:
+    """FORK a graph, as in fetta: a NEW project `new_name` copied from
+    `graph_id` — or from the frozen graph of its generation `from_gen` — with
+    its assets/; meta.fork_of = {graph, gen, version, created}. The source and
+    its gens are untouched. Use it to try a variant without risking the
+    original (cad_list_graphs / cad_get_graph show the lineage)."""
+    return _safe(api.fork_graph, STORE, graph_id, new_name, from_gen)
 
 
 @mcp.tool()
@@ -137,6 +149,10 @@ def cad_execute(graph_id: str, overrides: dict = None,
     per-preview kind/bbox/volume; floats rounded; no meshes — cad_get_view
     fmt='mesh' for those). The generated code (hundreds of KB on a real
     graph) only with include_code=True — or read it with cad_get_code.
+    `cached` = nodes the memo cache served; `uncacheable` = {node: why} for
+    those it cannot hold (they re-run every time — e.g. `random.`). A
+    CodeBlock is also cached per section: change a param used at the bottom
+    and only the sections that read it re-run.
 
     `overrides={node_id_or_title: {param: value}}` runs with those values
     WITHOUT saving them: try a dimension, read the result, then commit it
@@ -174,7 +190,8 @@ async def cad_screenshot(graph_id: str, view: str = "iso", azim: float = None,
                          elev: float = None, zoom: float = 1.0,
                          node: str = "", isolate: bool = False,
                          width: int = 900, height: int = 700,
-                         run: bool = True, vista: str = "") -> Image:
+                         run: bool = True, vista: str = "",
+                         overrides: Optional[dict] = None) -> Image:
     """SEE the graph's geometry — render its viewport to a PNG you can look at.
 
     Numbers do not catch everything: a part can have the right volume, a
@@ -197,12 +214,16 @@ async def cad_screenshot(graph_id: str, view: str = "iso", azim: float = None,
     real|clean|clay|xray|wire, edges|noedges. Empty = the editor's own look
     (grid at Z=0, axes); any vista starts from /view's (floor under the part,
     no axes). An unknown token is an error.
+    `node` may also name ONE output of a node, "codeblock_1.vite_testa" (shown
+    alone). `overrides` = {node_or_title: {param: value}} renders with those
+    values WITHOUT saving them. Both go through a throw-away copy of the
+    project (same memo keys: the cache serves it), deleted after the shot.
     """
     try:
         png, _meta = await api.screenshot(
             STORE, graph_id, view=view, azim=azim, elev=elev, zoom=zoom,
             node=node, isolate=isolate, width=width, height=height, run=run,
-            vista=vista)
+            vista=vista, overrides=overrides or None)
     except Exception as e:  # noqa: BLE001 - an agent cannot see a traceback
         raise RuntimeError(f"{type(e).__name__}: {e}") from e
     return Image(data=png, format="png")
@@ -259,7 +280,7 @@ async def cad_views(graph_id: str, angles: Optional[list] = None, node: str = ""
 @mcp.tool()
 def cad_snapshot(graph_id: str, label: str = "", run: bool = True,
                  tags: Optional[list] = None, measures: Optional[list] = None,
-                 vista: str = "") -> dict:
+                 vista: str = "", overrides: Optional[dict] = None) -> dict:
     """SHOW the user a result: freeze the graph's current geometry as a new
     GENERATION and get back a `url` to the read-only 3D viewer. Send that link
     instead of screenshots — the user orbits it, hides pieces, inverts the
@@ -274,9 +295,13 @@ def cad_snapshot(graph_id: str, label: str = "", run: bool = True,
     `tags` labels its pieces in the same call — see `cad_tag_gen`; `measures`
     pins dimensions on it — see `cad_measure_gen`. `vista` (tokens as in
     cad_screenshot, e.g. `clean,none`) is put on the url as `#vista=…`, so the
-    user opens it already in that look (they can change it back)."""
+    user opens it already in that look (they can change it back).
+    `overrides` = {node_or_title: {param: value}} freezes the graph WITH those
+    values (kept in the gen's graph and meta, never saved in the project).
+    Every drawn piece is CHECKED (valid, closed, open/non-manifold edges,
+    degenerate triangles, interferences): problems come back in `warnings`."""
     return _safe(api.snapshot, STORE, graph_id, label=label, run=run, tags=tags,
-                 measures=measures, vista=vista)
+                 measures=measures, vista=vista, overrides=overrides or None)
 
 
 @mcp.tool()
@@ -316,6 +341,14 @@ def cad_measure_gen(graph_id: str, gen: str, measures: list, replace: bool = Tru
     At most 40; `replace=False` appends. Stored beside the gen (measures.json);
     the user hides them with «↔ Quote» (`#measures=0`)."""
     return _safe(api.measure_gen, STORE, graph_id, gen, measures, replace=replace)
+
+
+@mcp.tool()
+def cad_gen_exports(graph_id: str, gen: str) -> list:
+    """The exports made from/with generation `gen` (cad_export_pieces), newest
+    first: [{export, manifest, files}]; the files are in
+    projects/<graph>/gens/<gen>/exports/<export>/."""
+    return _safe(api.list_gen_exports, STORE, graph_id, gen)
 
 
 @mcp.tool()
@@ -435,10 +468,71 @@ def cad_get_panels(graph_id: str) -> dict:
     return _safe(api.get_panels, STORE, graph_id)
 
 
+def _export_out(out: dict, dest: str = "") -> dict:
+    """An export_pieces result shaped for an agent: where the files are, the
+    gen that froze the graph, the pieces with their checks, the warnings."""
+    if not isinstance(out, dict) or "error" in out:
+        return out
+    man = out["manifest"]
+    res = {"gen": out["gen"], "url": out["url"], "export": out["export"],
+           "dir": out["dir"], "zip": out["zip"], "files": out["files"],
+           "manifest": man}
+    for k in ("warnings", "override_notes", "uncacheable"):
+        if out.get(k):
+            res[k] = out[k]
+    if dest:
+        res["dest"] = _safe(api.copy_export_to, STORE, man["graph"], out, dest)
+    return res
+
+
 @mcp.tool()
-def cad_export(graph_id: str, fmt: str = "step") -> str:
-    """Export the model. fmt: step | stl | gltf. Returns the file path."""
-    return _safe(api.export, STORE, graph_id, fmt)
+def cad_export_pieces(graph_id: str, nodes: Optional[list] = None,
+                      overrides: Optional[dict] = None, gen: str = "",
+                      fmt: str = "stl", label: str = "", dest: str = "",
+                      split: bool = True) -> dict:
+    """EXPORT PIECES for printing — one file per body — CHECKED and VERSIONED.
+
+    `nodes` = ["meshsubtract_3", "codeblock_1.vite_testa", "Manopola"…] (id or
+    title; "node.output" for a named output); default = what the viewport
+    draws. A CodeBlock named without an output gives one file per geometry
+    output it declares; a value with 2..12 separate bodies is split into
+    <name>_1, _2… (split=False: one file per node; more than 12 bodies — a
+    logo, a line of text — stay one file).
+    `overrides` = {node_or_title: {param: value}} for THIS export only (never
+    saved in the graph). `gen` = export from that generation's frozen graph.
+    fmt = stl | step | 3mf. `dest` = also copy the files to this folder inside
+    the project.
+
+    Nothing is lost: every call freezes the exact graph used in a GEN (a new
+    one, with the overrides, the parent gen, who and when — or `gen` itself
+    when given without overrides) and stores files + manifest.json + zip in
+    gens/<gN>/exports/<stamp>/ (also listed in exports/). Every piece is
+    checked: is_valid, solids, watertight, open edges, non-manifold edges,
+    degenerate triangles, volume, bbox; pairs with overlapping bboxes are
+    intersected. Problems come back in `warnings`. Returns {gen, url, export,
+    dir, zip, files, manifest, warnings?}."""
+    out = _safe(api.export_pieces, STORE, graph_id, nodes=nodes, overrides=overrides or None,
+                gen=gen, fmt=fmt, label=label, by="mcp", split=split)
+    return _export_out(out, dest)
+
+
+@mcp.tool()
+def cad_export(graph_id: str, fmt: str = "step", overrides: Optional[dict] = None,
+               label: str = "") -> dict:
+    """Export the model's RESULT (the graph's final node) as ONE file.
+    fmt: step | stl | 3mf (gltf: the old single-file path). Goes through
+    cad_export_pieces: the graph used is frozen in a gen, the file is checked
+    (see there) and stored in gens/<gN>/exports/. Returns {gen, files, manifest,
+    warnings?…}; `files[0]` is the path."""
+    if fmt.lower() == "gltf":
+        return {"files": [_safe(api.export, STORE, graph_id, fmt)]}
+
+    def _run():
+        node = api.result_node(STORE.load(graph_id))
+        return api.export_pieces(STORE, graph_id, nodes=[node], overrides=overrides or None,
+                                 fmt=fmt, label=label or "export result", by="mcp",
+                                 split=False)
+    return _export_out(_safe(_run))
 
 
 @mcp.tool()
@@ -489,15 +583,15 @@ def cad_codeblock_trace(graph_id: str, node: str, param: str = "") -> dict:
 
 
 @mcp.tool()
-def cad_export_all(graph_id: str) -> dict:
-    """Bake every PREVIEWED node (what the viewport shows) to STEP + STL, zipped
-    with a manifest.json, into the project's exports/ (indexed in
-    exports/index.jsonl with the node each file came from). Returns
-    {path, file, manifest}."""
-    def _run(store, gid):
-        path, fname, manifest = api.export_all(store, gid)
-        return {"path": path, "file": fname, "manifest": manifest}
-    return _safe(_run, STORE, graph_id)
+def cad_export_all(graph_id: str, fmt: str = "stl", overrides: Optional[dict] = None,
+                   label: str = "") -> dict:
+    """Export every PREVIEWED node (what the viewport shows), one file per
+    body — cad_export_pieces with nodes=None: gen + manifest + checks, files in
+    gens/<gN>/exports/<stamp>/ and the zip in exports/. fmt: stl | step | 3mf.
+    (The editor's ⬇ bundle — STEP+STL per node — is POST …/export/bundle.)"""
+    out = _safe(api.export_pieces, STORE, graph_id, nodes=None, overrides=overrides or None,
+                fmt=fmt, label=label or "export all", by="mcp")
+    return _export_out(out)
 
 
 @mcp.tool()
@@ -519,13 +613,19 @@ def cad_get_node_catalog(filter_category: str = "", query: str = "",
 # (one contiguous section; every tool here is a thin wrapper over cad_nodes.api)
 # ===========================================================================
 @mcp.tool()
-def cad_get_graph(graph_id: str, node: str = "", positions: bool = False) -> dict:
+def cad_get_graph(graph_id: str, node: str = "", positions: bool = False,
+                  grep: str = "", lines: str = "") -> dict:
     """Read a graph compactly: nodes (id, type, title, params — editor-only
     `_ui` state dropped, long code elided), connections as
     'id: from.socket -> to.socket', and `version`. Positions only with
     positions=True. `node=<id or title>` returns that ONE node in full
-    (untruncated CodeBlock code) plus the connections touching it."""
-    return _safe(api.get_graph_compact, STORE, graph_id, positions, node or None)
+    (untruncated CodeBlock code) plus the connections touching it; add
+    `grep` (regex, case-insensitive) and/or `lines` ("120-180") to get only
+    those lines of its code, numbered — a 1000-line block is 50 KB otherwise.
+    Without `node`, `grep` keeps only the matching nodes. `fork_of` / `forks`
+    show the lineage (cad_fork_graph)."""
+    return _safe(api.get_graph_compact, STORE, graph_id, positions, node or None,
+                 grep=grep, lines=lines)
 
 
 @mcp.tool()

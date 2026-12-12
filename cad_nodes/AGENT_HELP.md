@@ -35,7 +35,9 @@ More detail on demand — `cad_help(topic=...)` / `GET /api/agent/help?topic=...
    `GET /api/nodes/{type}`; `GET /api/nodes` is the full JSON catalog.
 2. **Read** an existing graph compactly: `cad_get_graph(graph_id)` — ids, types,
    titles, params, connections as `id: from.socket -> to.socket`. Long CodeBlock
-   code is elided; `cad_get_graph(graph_id, node="n12")` gives one node in full.
+   code is elided; `cad_get_graph(graph_id, node="n12")` gives one node in full
+   — on a long CodeBlock add `grep="manopola"` (regex) or `lines="120-180"` to
+   get only those lines, numbered. `fork_of` / `forks` = lineage.
    (Avoid `cad_get_code` for reading: it is the whole generated script.)
 3. **Build / edit**: `cad_apply_ops` for anything more than one change — an
    atomic batch, validated, saved once (see *Editing*). Single changes:
@@ -48,6 +50,12 @@ More detail on demand — `cad_help(topic=...)` / `GET /api/agent/help?topic=...
    `POST /api/graph/{name}/execute?lean=1`.
    - **Try before committing**: `cad_execute(graph_id, overrides={"Height":
      {"value": 42}})` runs with those values WITHOUT saving them.
+   - **Cache**: an unchanged node is served from the memo store (`cached`);
+     `uncacheable` = {node: why} lists those that re-run every time (`random.`).
+     A CodeBlock reading files (`open(...)`, assets/) is keyed by their content.
+     Inside a CodeBlock each section (`# ---- titolo ----`) has its own entry:
+     a param used only at the bottom re-runs only the sections that read it
+     (`#@nomemo` in the block turns that off).
    - The live `bbox` is approximate (`approx: true` — poles-based, up to ~1%
      oversized, never smaller); treat **volume/area** as the exact figures.
 5. **Look at it**: `cad_screenshot` (topic `screenshots`) — whenever you have
@@ -187,7 +195,19 @@ More detail on demand — `cad_help(topic=...)` / `GET /api/agent/help?topic=...
 6. **Tidy and export**: `cad_arrange` lays the whole graph out (dependency
    order, real node sizes, no overlaps, named sliders gathered in a parameter
    panel on the left) — you never compute positions yourself. Then
-   `cad_export(fmt="step" | "stl" | "gltf")`.
+   **`cad_export_pieces(graph, nodes=["meshsubtract_3", "codeblock_1.vite"],
+   overrides={...}, fmt="stl"|"step"|"3mf", label="…")`**: one file per body
+   (a CodeBlock's named outputs are separate pieces; 2..12 detached bodies are
+   split into `_1, _2…`; `split=False` keeps one file per node), every piece
+   CHECKED (is_valid, watertight, open / non-manifold edges, degenerate
+   triangles, volume, bbox, interferences between overlapping pieces → read
+   `warnings`), and VERSIONED: each export freezes the exact graph it used
+   (overrides applied, never saved in the project) in a new gen, files +
+   `manifest.json` + zip in `gens/<gN>/exports/<stamp>/` (`cad_gen_exports`).
+   `gen="g7"` re-exports a frozen gen. `cad_export` (the result, one file)
+   and `cad_export_all` (everything drawn) go through the same path.
+   **A variant to try without touching the original**: `cad_fork_graph(graph,
+   "graph-v2", from_gen="")` — a copy with its assets and `fork_of`.
 
 `cad_validate(graph_id)` checks a graph without running it (wiring, unconnected
 required inputs, unknown / badly typed / out-of-range stored params).
@@ -258,15 +278,18 @@ section is slow, or where a run fails (`run=True` → `failed_in`).
 | `GET /api/graph/{name}` | the raw graph JSON |
 | `PATCH /api/graph/{name}/param` body=`{node_id,param,value}` | single-param edit (the code view's) |
 | `GET /api/graph/{name}/code` · `GET /api/graph/{name}/view` | generated build123d source · last run's full view |
-| `GET`/`POST /api/graph/{name}/export/{fmt}` | export the RESULT + download (`step`/`stl`/`gltf`); POST body = optional unsaved graph. Also published as `exports/<name>.<ext>` (`cad_export`) |
-| `GET`/`POST /api/graph/{name}/export/bundle` | bake every PREVIEWED node to STEP + STL, one pair per node, zipped with `manifest.json`; published as `exports/<name>_<date>.zip` (`cad_export_all`) |
+| `POST /api/graph/{name}/export/pieces[?json=1]` body=`{nodes?, overrides?, gen?, fmt?, label?, split?, by?, graph?}` | **pieces**: one file per body, checked, versioned in a gen (`cad_export_pieces`) → the zip (`manifest.json` inside: `{graph, gen, graph_version, overrides, parent_gen, created, pieces: [{file, node, output, body, checks, bbox, volume}], interference, warnings}`), or the JSON with `?json=1`. Overrides never saved; a NEW gen every time unless `gen` is given without overrides |
+| `GET /api/graph/{name}/gens/{gen}/exports` · `GET …/exports/{stamp}/{file}` | the exports of a gen (`cad_gen_exports`) · one of their files |
+| `POST /api/graph/{name}/fork` body=`{new_name, from_gen?}` | a copy of the graph (or of a gen's frozen graph) + assets as a new project, `fork_of` in its meta (`cad_fork_graph`); `GET /api/projects` lists `fork_of` |
+| `GET`/`POST /api/graph/{name}/export/{fmt}` | export the RESULT + download (`step`/`stl`/`gltf`); POST body = optional unsaved graph. Also published as `exports/<name>.<ext>` (the editor's ⬇) |
+| `GET`/`POST /api/graph/{name}/export/bundle` | bake every PREVIEWED node to STEP + STL, one pair per node, zipped with `manifest.json`; published as `exports/<name>_<date>.zip` (the editor's 📦) |
 | `GET /api/library` | every project's exports/assets; each export carries `source` from `exports/index.jsonl`: which node / button / bundle wrote it, and `fresh` = graph unchanged since |
 | `POST /api/graph/{name}/import` (multipart `file`) | upload STEP/STL/SVG/DXF **and** add its Import node |
 | `POST /api/graph/{name}/asset` (multipart `file`) · `GET .../assets` | upload into `assets/` without a node · list them |
-| `GET /api/graph/{name}/screenshot?view=&node=&vista=&…` | **PNG of the viewport** (`cad_screenshot`) |
+| `GET /api/graph/{name}/screenshot?view=&node=&vista=&overrides=&…` | **PNG of the viewport** (`cad_screenshot`); `node=codeblock_1.vite` shows one output, `overrides` (JSON) renders with values not saved |
 | `GET /api/graph/{name}/lens?axis=&positions=&n=&path=&node=&…` | **lens**: perspective + cut planes + section contours + 2D sections, one PNG (`cad_lens`); `format=json` → {meta, png_base64} |
 | `GET /api/graph/{name}/views_sheet?angles=az:el;…&cut_axis=&cut_pos=` | many camera angles on one PNG with camera data + XYZ triad (`cad_views`) |
-| `POST /api/graph/{name}/snapshot?label=&run=&vista=` · `GET .../gens` | freeze a generation → `{gen, url}` for the read-only viewer (`cad_snapshot`, `cad_list_gens`) — send the user the `url` |
+| `POST /api/graph/{name}/snapshot?label=&run=&vista=` body `{tags?, measures?, overrides?}` · `GET .../gens` | freeze a generation → `{gen, url, warnings?}` for the read-only viewer (`cad_snapshot`, `cad_list_gens`) — send the user the `url`; every drawn piece is checked (problems in `warnings`, all in the gen's meta `checks`) |
 | `GET /api/gens/recent?limit=&project=` · page `/views` | generations of every project, newest first, with `ref` (`graph/gN`), `seen` and `last_seen` = the one the user opened last (`cad_recent_gens`) |
 | `POST /api/graph/{name}/gens/{gen}/measures` body `{measures, replace?}` · `GET` same | dimensions drawn on a generation, coloured by status (`cad_measure_gen`) |
 | `GET /api/notes?project=&gen=&done=&points=` · `GET .../gens/{gen}/notes/{id}.jpg[?view=k]` · `PATCH .../gens/{gen}/notes/{id}` body `{done, reply}` | what the user DREW on a generation in the viewer (`cad_notes`, `cad_note_image`, `cad_note_done`) |

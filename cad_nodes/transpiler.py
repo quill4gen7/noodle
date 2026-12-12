@@ -7969,10 +7969,13 @@ def _file_sig(text: str, project: str | None) -> str | None:
         for t in dict.fromkeys(targets):
             if t.is_dir():
                 files = sorted(f for f in t.iterdir() if f.is_file())[:_SIG_FILE_MAX]
-                parts += [f"{f}={_sha_file(f)}" for f in files]
-                parts.append(f"{t}/")
+                # names + contents, not paths: a fork with the same assets
+                # (copied, or a temp project with a symlink) shares the cache
+                parts += [f"{f.name}={_sha_file(f)}" for f in files]
+                parts.append("/")
             elif t.is_file():
-                parts.append(f"{t}={_sha_file(t)}")
+                parts.append(f"{t.name}={_sha_file(t)}")
+        parts = list(dict.fromkeys(parts))
     except OSError:
         return None
     if not parts:

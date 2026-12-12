@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -618,13 +618,14 @@ def _gen_http(fn, *args, **kwargs):
 async def snapshot_graph(request: Request, name: str, label: str = "",
                          run: bool = True, vista: str = ""):
     """Freeze the current result as a new generation; returns its viewer `url`.
-    Optional JSON body {tags: [{text, node, at?, color?}], measures: [...]}
+    Optional JSON body {tags: [{text, node, at?, color?}], measures: [...],
+    overrides: {node: {param: value}} (frozen in the gen, never saved)}
     labels its pieces and pins dimensions on it (see measure_generation).
     `vista` (👁 Vista tokens, e.g. clean,light,none) goes on the url's hash."""
     require_project(name)
     store = GraphStore(PROJECTS_DIR)
     raw = await request.body()
-    tags = measures = None
+    tags = measures = overrides = None
     if raw.strip():
         try:
             body = json.loads(raw)
@@ -632,11 +633,12 @@ async def snapshot_graph(request: Request, name: str, label: str = "",
             raise HTTPException(400, f"Invalid JSON: {e}") from e
         if isinstance(body, dict):
             tags, measures = body.get("tags"), body.get("measures")
+            overrides = body.get("overrides")
     try:
         # off the loop: with run=1 this executes the graph (see off_loop)
         return await off_loop(api.snapshot, store, name, label=label, run=run,
                               base_url=_public_base(request), tags=tags, measures=measures,
-                              vista=vista)
+                              vista=vista, overrides=overrides)
     except KeyError as e:
         raise HTTPException(404, str(e.args[0] if e.args else e)) from e
     except ValueError as e:
@@ -898,6 +900,38 @@ async def delete_generation_note(name: str, gen: str, note_id: str):
     return {"deleted": note_id}
 
 
+@app.get("/api/graph/{name}/gens/{gen}/exports")
+async def list_generation_exports(name: str, gen: str):
+    """Every export made from/with this gen (api.export_pieces), newest first:
+    {exports: [{export, manifest, files}]}; a file is at …/exports/{export}/{file}."""
+    require_project(name)
+    return {"exports": _gen_http(api.list_gen_exports, GraphStore(PROJECTS_DIR), name, gen)}
+
+
+@app.get("/api/graph/{name}/gens/{gen}/exports/{export}/{filename}")
+async def get_generation_export_file(name: str, gen: str, export: str, filename: str):
+    require_project(name)
+    f = _gen_http(api.gen_export_file, GraphStore(PROJECTS_DIR), name, gen, export, filename)
+    media = _LIB_MEDIA.get(f.suffix.lower(), "application/octet-stream")
+    if f.suffix.lower() == ".json":
+        media = "application/json"
+    return FileResponse(f, media_type=media, filename=f.name,
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.post("/api/graph/{name}/fork")
+async def fork_project(name: str, body: dict = Body(...)):
+    """{"new_name": "...", "from_gen": "gN"?} -> a new project copied from this
+    one (or from that gen's frozen graph), assets included; its meta says
+    fork_of {graph, gen, version, created}. Nothing of the source changes."""
+    require_project(name)
+    new = body.get("new_name") or body.get("name")
+    if not new:
+        raise HTTPException(400, "new_name is required")
+    return _gen_http(api.fork_graph, GraphStore(PROJECTS_DIR), name, new,
+                     body.get("from_gen") or "")
+
+
 @app.get("/api/graph/{name}/gens/{gen}/{part}")
 async def get_generation(name: str, gen: str, part: str):
     """part = view | graph | meta. Immutable once written, so cacheable."""
@@ -950,6 +984,8 @@ async def list_projects():
                 # flag: it doubles as the cache-buster for <img src>, so a
                 # freshly re-shot workflow shows its new picture immediately.
                 "thumb": int(thumb.stat().st_mtime) if thumb.exists() else 0,
+                # lineage: {graph, gen, version, created} of what it was forked from
+                **({"fork_of": meta["fork_of"]} if meta.get("fork_of") else {}),
             })
     return projects
 
@@ -1166,7 +1202,12 @@ async def save_graph(name: str, graph: dict, request: Request, base_version: Opt
     d.mkdir(parents=True, exist_ok=True)
     stamp_agent_tags(graph.get("nodes", []))  # date the 'To Agent' tags
     version = write_graph(d / "graph.json", json.dumps(graph, indent=2))
+    try:                       # keep what else meta.json says (a fork's fork_of)
+        old_meta = json.loads((d / "meta.json").read_text())
+    except (OSError, ValueError):
+        old_meta = {}
     atomic_write(d / "meta.json", json.dumps({
+        **(old_meta if isinstance(old_meta, dict) else {}),
         "backend": "nodegraph",
         "description": graph.get("description", ""),
     }, indent=2))
@@ -1617,8 +1658,13 @@ async def api_screenshot(
     run: bool = True,
     scale: int = 2,
     vista: str = "",
+    overrides: str = "",
 ):
     """Render the viewport to a PNG — the agent's eyes on its own geometry.
+
+    `node` may name one output ("codeblock_1.vite"); `overrides` (JSON
+    {node: {param: value}}) renders with those values — both through a
+    throw-away copy of the project, the project itself is not touched.
 
     This drives headless Chromium over this very server's /nodes page, so the
     image comes out of the REAL viewer (same materials, finishes, bloom). It is
@@ -1635,12 +1681,16 @@ async def api_screenshot(
     """
     require_project(name)
     try:
+        ov = json.loads(overrides) if overrides else None
+    except ValueError as e:
+        raise HTTPException(400, f"overrides: invalid JSON: {e}") from e
+    try:
         png, meta = await api.screenshot(
             GraphStore(PROJECTS_DIR), name, view=view, azim=azim, elev=elev,
             zoom=zoom,
             width=width, height=height, projection=projection, node=node,
             isolate=isolate, hq=hq, chrome=chrome, run=run, scale=scale,
-            vista=vista)
+            vista=vista, overrides=ov)
     except ScreenshotUnavailable as e:
         raise HTTPException(503, str(e)) from e
     except ValueError as e:
@@ -2050,6 +2100,50 @@ _EXPORT_MEDIA = {
     "stl": ("model/stl", "stl"),
     "gltf": ("model/gltf+json", "gltf"),
 }
+
+
+# Pieces: one file per body, checked, and VERSIONED — every call records the
+# exact graph it exported in a gen (api.export_pieces). The contract fetta uses:
+#   POST /api/graph/{g}/export/pieces  {"nodes"?: [...], "overrides"?: {...},
+#        "gen"?: "gN", "fmt"?: "stl"|"step"|"3mf", "label"?: "...",
+#        "split"?: true|false|int, "by"?: "...", "graph"?: {unsaved snapshot}}
+#   -> the zip (manifest.json inside), or with ?json=1 the JSON
+#      {graph, gen, url, export, dir, zip, files, manifest, warnings?}.
+# Registered BEFORE /export/{fmt} so "pieces" is not read as a format.
+@app.post("/api/graph/{name}/export/pieces")
+async def export_pieces_project(request: Request, name: str, json_: bool = Query(False, alias="json"),
+                                body: Optional[dict] = Body(default=None)):
+    require_project(name)
+    body = body or {}
+    unknown = set(body) - {"nodes", "overrides", "gen", "fmt", "label", "split", "by", "graph"}
+    if unknown:
+        raise HTTPException(400, f"unknown keys {sorted(unknown)}: nodes, overrides, gen, "
+                                 "fmt, label, split, by, graph")
+    graph = None
+    if body.get("graph") is not None:
+        try:
+            graph = Graph.from_dict(body["graph"])
+            graph.validate()
+        except (ValidationError, KeyError, TypeError, ValueError) as e:
+            raise HTTPException(400, f"Invalid graph: {e}") from e
+    try:
+        out = await off_loop(api.export_pieces, GraphStore(PROJECTS_DIR), name,
+                             nodes=body.get("nodes"), overrides=body.get("overrides"),
+                             gen=body.get("gen") or "", fmt=body.get("fmt") or "stl",
+                             label=body.get("label") or "", by=body.get("by") or "api",
+                             split=body.get("split", True), graph=graph,
+                             base_url=_public_base(request))
+    except KeyError as e:
+        raise HTTPException(404, str(e.args[0] if e.args else e)) from e
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(400, f"Export failed: {e}") from e
+    if json_:
+        return out
+    return FileResponse(out["zip"], media_type="application/zip",
+                        filename=Path(out["zip"]).name,
+                        headers={"X-Noodle-Gen": out["gen"], "X-Noodle-Export": out["export"]})
 
 
 # The 📦 bake: every node whose eye is on, as STEP + STL, zipped with a manifest.

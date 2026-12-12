@@ -919,13 +919,47 @@ def _short(v, node_id: str):
     return v
 
 
+def _code_view(code: str, grep: str = "", lines: str = "") -> dict:
+    """Part of a long code param: the lines matching `grep` (regex, case-
+    insensitive; plain substring if it is not a valid regex) and/or the range
+    `lines` ("a-b", 1-based, inclusive), each as "N: text"."""
+    src = code.splitlines()
+    n = len(src)
+    lo, hi = 1, n
+    if lines:
+        m = re.fullmatch(r"\s*(\d+)?\s*[-:]\s*(\d+)?\s*|\s*(\d+)\s*", str(lines))
+        if not m:
+            raise ValueError(f"lines={lines!r}: use 'a-b' (1-based, inclusive)")
+        if m.group(3):
+            lo = hi = int(m.group(3))
+        else:
+            lo = int(m.group(1) or 1)
+            hi = int(m.group(2) or n)
+        lo, hi = max(1, lo), min(n, hi)
+    picked = list(range(lo, hi + 1))
+    if grep:
+        try:
+            rx = re.compile(grep, re.I)
+            hit = lambda t: rx.search(t) is not None  # noqa: E731
+        except re.error:
+            hit = lambda t: grep.lower() in t.lower()  # noqa: E731
+        picked = [i for i in picked if hit(src[i - 1])]
+    return {"total_lines": n, "range": [lo, hi], "grep": grep or None,
+            "matches": len(picked) if grep else None,
+            "text": "\n".join(f"{i}: {src[i - 1]}" for i in picked[:400])
+                    + ("\n… (+%d lines)" % (len(picked) - 400) if len(picked) > 400 else "")}
+
+
 def get_graph_compact(store: GraphStore, graph_id: str, positions: bool = False,
-                      node: Optional[str] = None) -> dict:
+                      node: Optional[str] = None, grep: str = "", lines: str = "") -> dict:
     """The graph as an agent wants to read it: nodes with type/title/params
     (editor-only `_ui` state dropped, long code/lists elided), connections as
     `id: from.socket -> to.socket` strings, positions only on request.
     `node=<id|title>` returns that one node in FULL (untruncated code) plus the
-    connections touching it."""
+    connections touching it — or, with `grep` (regex) and/or `lines` ("a-b"),
+    only those lines of its code, numbered. Without `node`, `grep` keeps the
+    nodes whose id/type/title/params match. `fork_of` / `forks` = lineage."""
+    import json as _json
     graph = store.load(graph_id)
     only = resolve_node(graph, node).id if node else None
 
@@ -945,11 +979,35 @@ def get_graph_compact(store: GraphStore, graph_id: str, positions: bool = False,
         return d
 
     nodes = [ndict(n) for n in graph.nodes if only is None or n.id == only]
+    if only and (grep or lines):
+        for d in nodes:
+            code = d["params"].get("code")
+            if isinstance(code, str):
+                d["params"]["code"] = _code_view(code, grep, lines)
+    elif grep and not only:
+        try:
+            rx = re.compile(grep, re.I)
+        except re.error:
+            rx = re.compile(re.escape(grep), re.I)
+        keep = {n.id for n in graph.nodes
+                if rx.search(_json.dumps({"id": n.id, "type": n.type, "title": n.title,
+                                          "params": n.params}, default=str))}
+        nodes = [d for d in nodes if d["id"] in keep]
+    touch = ({only} if only else {d["id"] for d in nodes} if grep else None)
     conns = [f"{c.id}: {c.from_node}.{c.from_socket} -> {c.to_node}.{c.to_socket}"
              for c in graph.connections
-             if only is None or only in (c.from_node, c.to_node)]
+             if touch is None or c.from_node in touch or c.to_node in touch]
     out = {"name": graph.name, "version": graph_version(store, graph_id),
            "nodes": nodes, "connections": conns}
+    try:
+        fork_of = store.meta(graph_id).get("fork_of")
+        if fork_of:
+            out["fork_of"] = fork_of
+        kids = sorted(k for k, f in store.lineage().items() if f.get("graph") == graph_id)
+        if kids:
+            out["forks"] = kids
+    except Exception:  # noqa: BLE001 — lineage is a nicety
+        pass
     if graph.groups and only is None:
         out["groups"] = [g.get("title", "") for g in graph.groups]
     return out
@@ -1267,6 +1325,197 @@ def export_all(store: GraphStore, graph_id: str,
     return str(zpath), fname, manifest
 
 
+# --- pieces: one file per body, checked, versioned in a gen ------------------
+PIECE_FORMATS = ("stl", "step", "3mf")
+
+
+def _zip_dir(d: Path, zpath: Path) -> None:
+    import zipfile
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(d.iterdir()):
+            if f.is_file() and f != zpath:
+                z.write(f, f.name)
+
+
+def export_pieces(store: GraphStore, graph_id: str, nodes: Optional[list] = None,
+                  overrides: Optional[dict] = None, gen: str = "", fmt: str = "stl",
+                  label: str = "", by: str = "", split: Any = True,
+                  graph: Optional[Graph] = None, base_url: str = "") -> dict:
+    """Export PIECES — one file per body — with checks, and VERSION it.
+
+    `nodes` = ["codeblock_1.vite_testa", "meshsubtract_3", "Titolo"…] (id or
+    title, `.output` for a named output); default = what the viewport draws.
+    `overrides` = {node_or_title: {param: value}}: applied for THIS export only,
+    never saved in the graph. `gen` = export from that gen's frozen graph.
+    `graph` = an unsaved snapshot to export instead of the saved graph.
+    `split` = True (a value of 2..12 separate bodies -> one file each), False
+    (one file per node/output), or the max bodies to split (int).
+
+    ALWAYS records the exact graph used in a gen — a new one (graph with the
+    overrides applied, only the exported pieces drawn; meta.export says from
+    where, with which overrides, by whom, when) unless `gen` is given without
+    overrides (then that gen is reused). Files + manifest.json + the zip go to
+    gens/<gN>/exports/<stamp>/; the zip is also published in exports/ with its
+    index line. Returns {graph, gen, url, export, dir, zip, files, manifest,
+    warnings?}."""
+    import datetime
+    import hashlib
+    import json as _json
+    from .executor import run_pieces
+    fmt = (fmt or "stl").lower()
+    if fmt not in PIECE_FORMATS:
+        raise ValueError(f"fmt {fmt!r}: choose from {', '.join(PIECE_FORMATS)}")
+    if split is True or split is None:
+        split_max = 12
+    elif split is False:
+        split_max = 0
+    else:
+        split_max = max(0, int(split))
+    if nodes is not None and not isinstance(nodes, list):
+        raise ValueError("nodes: a list of node ids/titles (\"node.output\" for an output)")
+    parent_gen = None
+    if gen:
+        gmeta = store.load_gen(graph_id, gen, "meta")
+        g = Graph.from_dict(store.load_gen(graph_id, gen, "graph"))
+        version = gmeta.get("version")
+        parent_gen = gen
+    elif graph is not None:
+        g, version = graph, None
+    else:
+        g, version = store.load(graph_id), store.version(graph_id)
+    extra = apply_overrides(g, overrides)
+    applied = extra.get("overrides") or {}
+    res, man = run_pieces(g, store.dir(graph_id), nodes, write=True, fmt=fmt,
+                          split_max=split_max)
+    if not res.get("success"):
+        raise RuntimeError(f"execution failed: {res.get('errors') or res.get('error_detail')}")
+    if man.get("error"):
+        raise RuntimeError(f"export failed: {man['error']}")
+    if not man.get("pieces"):
+        why = "; ".join(f"{s.get('node')}: {s.get('reason')}" for s in man.get("skipped", []))
+        raise RuntimeError(f"nothing exported ({why or 'no piece'})")
+    used: Graph = res["graph_used"]
+    view = res.get("view") or {}
+    created = datetime.datetime.now().isoformat(timespec="seconds")
+    refs = [p["node"] + (f".{p['output']}" if p.get("output") else "") for p in man["pieces"]]
+    if gen and not applied:
+        meta = store.load_gen(graph_id, gen, "meta")
+        reused = True
+    else:
+        digest = hashlib.sha1(_json.dumps(view.get("previews"), sort_keys=True, default=str)
+                              .encode()).hexdigest()[:16]
+        meta = store.save_gen(graph_id, view, used.to_dict(), {
+            "label": label or ("export " + ", ".join(dict.fromkeys(refs))[:80]),
+            "created": created,
+            "version": version,
+            "hash": digest,
+            "pieces": _gen_pieces(used, view.get("previews") or {}),
+            "timeline": _timeline(view),
+            "export": {"nodes": nodes, "fmt": fmt, "overrides": applied or None,
+                       "parent_gen": parent_gen, "by": by or None,
+                       "snapshot": graph is not None},
+        })
+        reused = False
+    gid = meta["gen"]
+    dest = store.gen_export_dir(graph_id, gid)
+    src = Path(res["pieces_dir"])
+    files = []
+    for p in man["pieces"]:
+        f = src / p["file"]
+        shutil.move(str(f), str(dest / p["file"]))
+        files.append(str(dest / p["file"]))
+    manifest = {"graph": graph_id, "gen": gid, "graph_version": version,
+                "overrides": applied or {}, "parent_gen": parent_gen, "created": created,
+                "label": label, "by": by or None, "fmt": fmt, "gen_reused": reused,
+                **{k: man[k] for k in ("pieces", "interference", "interference_stats",
+                                       "skipped", "warnings") if k in man}}
+    (dest / "manifest.json").write_text(_json.dumps(manifest, indent=2))
+    zname = f"{graph_id}_{gid}_{dest.name}.zip"
+    zpath = dest / zname
+    _zip_dir(dest, zpath)
+    d = store.dir(graph_id)
+    pub = d / export_index.EXPORTS_DIR / zname
+    pub.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(zpath, pub)
+    export_index.record(d, zname, "pieces", graph=export_index.graph_key(used.to_dict()),
+                        fmt="zip", gen=gid, export=dest.name, label=label or None,
+                        overrides=applied or None,
+                        contents=[{"node": p["node"], "output": p.get("output"),
+                                   "files": [p["file"]]} for p in man["pieces"]])
+    out = {"graph": graph_id, "gen": gid, "ref": gen_ref(graph_id, gid),
+           "url": gen_url(graph_id, gid, base_url), "export": dest.name,
+           "dir": str(dest), "zip": str(zpath), "files": files, "manifest": manifest}
+    if extra.get("override_notes"):
+        out["override_notes"] = extra["override_notes"]
+    if man.get("warnings"):
+        out["warnings"] = man["warnings"]
+    if res.get("uncacheable"):
+        out["uncacheable"] = res["uncacheable"]
+    return out
+
+
+def result_node(graph: Graph) -> str:
+    """The id of the node whose value is the graph's `__result__`."""
+    from .transpiler import Transpiler
+    t = Transpiler(graph, memo=True)
+    code = t.run()
+    m = re.search(r"^__result__ = (__\w+)$", code, re.M)
+    if not m:
+        raise ValueError("the graph has no final result (its last node is an Export/"
+                         "Display node, or nothing produces geometry)")
+    var = m.group(1)
+    for nid, v in t.var_of.items():
+        if v == var:
+            return nid
+    for (nid, sock), v in t.out_var_of.items():
+        if v == var:
+            return f"{nid}.{sock}" if sock != "result" else nid
+    raise ValueError("cannot tell which node makes the result")
+
+
+def copy_export_to(store: GraphStore, graph_id: str, out: dict, dest: str) -> str:
+    """Copy an export's files + manifest + zip into `dest`, a folder inside the
+    project (relative path; created). Returns its absolute path."""
+    base = store.dir(graph_id).resolve()
+    target = (base / dest).resolve()
+    if not target.is_relative_to(base) or target == base:
+        raise ValueError("dest: a folder INSIDE the project (e.g. 'exports/viti')")
+    target.mkdir(parents=True, exist_ok=True)
+    src = Path(out["dir"])
+    for f in src.iterdir():
+        if f.is_file():
+            shutil.copyfile(f, target / f.name)
+    return str(target)
+
+
+def list_gen_exports(store: GraphStore, graph_id: str, gen: str) -> list[dict]:
+    """Every export made from/with generation `gen`, newest first: {export,
+    manifest, files}."""
+    return store.list_gen_exports(graph_id, gen)
+
+
+def gen_export_file(store: GraphStore, graph_id: str, gen: str, export: str, filename: str) -> Path:
+    """The path of one file of a gen's export (traversal-guarded)."""
+    d = store.gen_export_dir(graph_id, gen, export)
+    f = (d / filename).resolve()
+    if not f.is_relative_to(d.resolve()) or not f.is_file():
+        raise KeyError(f"no file {filename!r} in {graph_id}/{gen}/exports/{export}")
+    return f
+
+
+def fork_graph(store: GraphStore, graph_id: str, new_name: str, from_gen: str = "") -> dict:
+    """A new project `new_name` copied from `graph_id` (or from the frozen graph
+    of its gen `from_gen`), assets/ included; meta.fork_of records the source.
+    The source and its gens are untouched."""
+    store.load(graph_id) if not from_gen else store.load_gen(graph_id, from_gen, "meta")
+    return store.fork(graph_id, new_name, from_gen)
+
+
+def graphs_with_lineage(store: GraphStore) -> dict:
+    """{graphs: [ids], forks: {id: fork_of}} — fork_of = {graph, gen, version, created}."""
+    return {"graphs": store.list(), "forks": store.lineage()}
+
+
 async def screenshot(store: GraphStore, graph_id: str, **opts):
     """Render the graph's viewport to a PNG. Returns (png_bytes, meta).
 
@@ -1284,6 +1533,26 @@ async def screenshot(store: GraphStore, graph_id: str, **opts):
     # a bad `vista` is a 400 BEFORE anything is touched — including the node's
     # eye below, which is a real save
     parse_vista(opts.get("vista"))
+    overrides = opts.pop("overrides", None)
+    ref = str(opts.get("node") or "")
+    out_ref = None
+    if ref:
+        try:
+            resolve_node(graph, ref)
+        except KeyError:
+            if "." in ref:
+                head, out_ref = ref.rsplit(".", 1)
+                try:
+                    n = resolve_node(graph, head)
+                except KeyError as e:
+                    raise ValueError(e.args[0] if e.args else str(e)) from None
+                from .graph import codeblock_output
+                if (catalog.get(n.type).output(out_ref) is None
+                        and codeblock_output(n, out_ref) is None):
+                    raise ValueError(f"{ref}: {n.type} {n.id} has no output {out_ref!r}")
+                opts["node"] = n.id
+    if overrides or out_ref:
+        return await _screenshot_temp(store, graph_id, graph, overrides, out_ref, opts)
 
     # `node` may be an id or a title, and may name a node that is not drawn
     # (an intermediate step: the viewport only shows terminal geometry unless
@@ -1317,6 +1586,42 @@ async def screenshot(store: GraphStore, graph_id: str, **opts):
             except KeyError:
                 pass
     _check_png(png, graph_id)
+    return png, meta
+
+
+async def _screenshot_temp(store: GraphStore, graph_id: str, graph: Graph,
+                           overrides, out_ref, opts):
+    """A screenshot of the graph WITH overrides and/or of ONE output of a node
+    ("codeblock_1.vite"), without touching the project: a throw-away copy
+    (assets/ symlinked, same memo keys = the cache serves it), deleted after."""
+    import os
+    import uuid
+    from . import screenshot as _shot
+    apply_overrides(graph, overrides)
+    if out_ref:
+        src = graph.node(opts["node"])
+        for n in graph.nodes:
+            n.preview = False
+        pid = _unique_node_id(graph, "CodeBlock")
+        graph.nodes.append(Node(id=pid, type="CodeBlock", title=f"{src.title or src.id}.{out_ref}",
+                                params={"code": "result = in_0"}, preview=True,
+                                position=list(src.position)))
+        graph.connections.append(Connection(id=_next_connection_id(graph), from_node=src.id,
+                                            from_socket=out_ref, to_node=pid, to_socket="in_0"))
+        opts["node"] = pid
+        opts["run"] = True
+    tmp = f"tmp-shot-{uuid.uuid4().hex[:10]}"
+    store.save(tmp, graph)
+    try:
+        assets = store.dir(graph_id) / "assets"
+        if assets.is_dir():
+            os.symlink(assets, store.dir(tmp) / "assets")
+        opts["run"] = True
+        png, meta = await _shot.render(tmp, **opts)
+    finally:
+        store.delete(tmp)
+    _check_png(png, graph_id)
+    meta["overrides"] = overrides or None
     return png, meta
 
 
@@ -1496,7 +1801,8 @@ def _timeline(view: dict):
 
 def snapshot(store: GraphStore, graph_id: str, label: str = "",
              run: bool = True, base_url: str = "", tags: Optional[list] = None,
-             measures: Optional[list] = None, vista: str = "") -> dict:
+             measures: Optional[list] = None, vista: str = "",
+             overrides: Optional[dict] = None) -> dict:
     """Freeze the graph's current result as a new generation and return its
     viewer link. `run=True` (default) executes first, so the generation is the
     graph AS SAVED NOW, not whatever last ran; `run=False` freezes the last
@@ -1507,10 +1813,15 @@ def snapshot(store: GraphStore, graph_id: str, label: str = "",
     tokens, e.g. 'clean,light,none') is validated and appended to the returned
     `url` as `#vista=…`, so the link opens already in that look; it is a
     property of the LINK, not of the generation (the gen stays immutable and
-    `reused` is unaffected)."""
+    `reused` is unaffected). `overrides` = {node_or_title: {param: value}}:
+    freeze the graph WITH those values (recorded in the gen's graph and meta,
+    never saved in the project; the live view is left alone). With run=True
+    every drawn piece is CHECKED (cad_nodes/pieces.py: valid, closed, open /
+    non-manifold edges, degenerate triangles, interferences): the gen's meta
+    keeps them in `checks`, problems come back in `warnings`."""
     from .vista import normalize_vista
     vista = normalize_vista(vista)       # a bad token: ValueError before any run
-    out = _snapshot(store, graph_id, label, run, base_url)
+    out = _snapshot(store, graph_id, label, run, base_url, overrides)
     if vista:
         out["vista"] = vista
         out["url"] = out["url"] + "#vista=" + vista
@@ -1528,18 +1839,46 @@ def snapshot(store: GraphStore, graph_id: str, label: str = "",
     return out
 
 
-def _snapshot(store: GraphStore, graph_id: str, label: str, run: bool, base_url: str) -> dict:
+def _checks_summary(man: dict) -> dict:
+    """What a gen keeps of the pieces' checks: per piece the numbers that say
+    if it prints, the interferences, the warnings."""
+    keep = ("node", "output", "body", "title", "bbox", "volume", "problems", "bodies")
+    return {"pieces": [{**{k: p[k] for k in keep if p.get(k) is not None},
+                        "checks": {k: v for k, v in (p.get("checks") or {}).items()
+                                   if k in ("is_valid", "solids", "watertight", "open_edges",
+                                            "nonmanifold_edges", "degenerate_triangles",
+                                            "mesh_bodies")}}
+                       for p in man.get("pieces", [])],
+            "interference": man.get("interference") or [],
+            "warnings": man.get("warnings") or []}
+
+
+def _snapshot(store: GraphStore, graph_id: str, label: str, run: bool, base_url: str,
+              overrides: Optional[dict] = None) -> dict:
     import datetime
     import hashlib
     import json as _json
+    from .executor import run_pieces
     graph = store.load(graph_id)
+    extra = apply_overrides(graph, overrides)
+    applied = extra.get("overrides") or {}
+    checks = None
     if run:
-        result = execute_graph(graph, store.dir(graph_id), write_stl=False)
+        try:
+            result, man = run_pieces(graph, store.dir(graph_id), None, write=False,
+                                     only_pieces=False, publish=not applied,
+                                     inter_budget=15.0)
+            if not man.get("error"):
+                checks = _checks_summary(man)
+        except ValueError:               # nothing drawn: let the check below say so
+            result = execute_graph(graph, store.dir(graph_id), write_stl=False)
         if not result.get("success"):
             raise ValueError(f"execution failed, nothing to snapshot: "
                              f"{result.get('errors') or result.get('error_detail')}")
-        view = result.get("view") or store.view(graph_id)
+        view = result.get("view") or (None if applied else store.view(graph_id))
     else:
+        if applied:
+            raise ValueError("overrides need run=True (the saved view has the saved values)")
         view = store.view(graph_id)
     if not view or not any(_preview_drawable(e) for e in (view.get("previews") or {}).values()):
         raise ValueError(f"graph {graph_id!r} has nothing drawn to snapshot "
@@ -1547,10 +1886,12 @@ def _snapshot(store: GraphStore, graph_id: str, label: str, run: bool, base_url:
     digest = hashlib.sha1(_json.dumps(view.get("previews"), sort_keys=True)
                           .encode()).hexdigest()[:16]
     gens = store.list_gens(graph_id)
+    warn = {"warnings": checks["warnings"]} if checks and checks.get("warnings") else {}
     if gens and gens[0].get("hash") == digest and gens[0].get("label", "") == label:
         meta = gens[0]
-        return {**meta, "reused": True, "ref": gen_ref(graph_id, meta["gen"]),
-                "url": gen_url(graph_id, meta["gen"], base_url)}
+        return {**{k: v for k, v in meta.items() if k != "checks"}, "reused": True,
+                "ref": gen_ref(graph_id, meta["gen"]),
+                "url": gen_url(graph_id, meta["gen"], base_url), **warn}
     meta = store.save_gen(graph_id, view, graph.to_dict(), {
         "label": label,
         "created": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -1559,9 +1900,15 @@ def _snapshot(store: GraphStore, graph_id: str, label: str, run: bool, base_url:
         "pieces": _gen_pieces(graph, view.get("previews") or {}),
         # the /view page plays it (▶, andata e ritorno…); None = a still
         "timeline": _timeline(view),
+        **({"overrides": applied} if applied else {}),
+        **({"checks": checks} if checks is not None else {}),
     })
-    return {**meta, "reused": False, "ref": gen_ref(graph_id, meta["gen"]),
-            "url": gen_url(graph_id, meta["gen"], base_url)}
+    out = {**{k: v for k, v in meta.items() if k != "checks"}, "reused": False,
+           "ref": gen_ref(graph_id, meta["gen"]),
+           "url": gen_url(graph_id, meta["gen"], base_url), **warn}
+    if extra.get("override_notes"):
+        out["override_notes"] = extra["override_notes"]
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1820,8 +2167,20 @@ def measure_gen(store: GraphStore, graph_id: str, gen: str, measures: list,
 
 def list_gens(store: GraphStore, graph_id: str, base_url: str = "") -> list[dict]:
     store.load(graph_id)                 # unknown project → KeyError
+    def extra(m):
+        e = {}
+        ov = m.get("overrides") or (m.get("export") or {}).get("overrides")
+        if ov:
+            e["overrides"] = ov
+        if m.get("export"):
+            e["export"] = {k: v for k, v in m["export"].items()
+                           if k in ("nodes", "fmt", "parent_gen", "by") and v}
+        w = (m.get("checks") or {}).get("warnings")
+        if w:
+            e["warnings"] = len(w)
+        return e
     return [{k: m.get(k) for k in ("gen", "label", "created", "version")}
-            | {"url": gen_url(graph_id, m["gen"], base_url)}
+            | {"url": gen_url(graph_id, m["gen"], base_url)} | extra(m)
             for m in store.list_gens(graph_id)]
 
 
