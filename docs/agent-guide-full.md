@@ -2421,6 +2421,13 @@ result while the workflow moves on.
   of its own) and its group material hidden — swapping the group in place
   would make one emissive piece light the whole buffer, because the glow pass
   renders whole objects. `markGlow` + `viewer.syncGlow()` after each change.
+  - **💡 emissivo has two levels, inside the finish string**:
+    `emissive-<light>-<halo>` (percent; bare `emissive` = 100-100, unchanged).
+    Light = the piece's own `emissiveIntensity`; halo = how much of it enters the
+    glow pass (^2.2, because it is added in LINEAR light; `_dimEmitters`: a constant blend factor per material, put back
+    right after), so every piece has its own. The blur RADIUS is one per view and
+    follows the strongest halo. Sliders + presets (Evidenzia 100-25) in both 🎨
+    menus. Parse with `glowOf()`, never `=== 'emissive'`.
   - **👻 fantasma** is a finish of `makeMaterial` (editor too, 🎨 modal):
     alpha 0.15, `depthWrite:false`, plus opaque sharp edges (`ghostEdges`,
     EdgesGeometry 30°, never pickable). Ghost in ghost shows (glass in glass

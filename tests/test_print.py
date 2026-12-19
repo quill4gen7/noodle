@@ -598,7 +598,7 @@ def test_viewer_resolves_finish_per_body():
     src = (pathlib.Path(__file__).parent.parent / "webui" / "viewer.js").read_text()
     assert "b.owner" in src and "opts.finishOf(own)" in src
     # an emissive container must still reach the glow layer
-    assert "finishOf(b.owner) === 'emissive'" in src
+    assert "shines(finishOf(b.owner))" in src
 
 
 def test_body_owner_is_resolved_across_the_id_namespaces():

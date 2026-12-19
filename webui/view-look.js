@@ -7,6 +7,7 @@
 //
 //   #look=n3:glass,n7.2:emissive:#ffcc00,n5:ghost,n9:#ff0000
 //
+// `emissive-<light>-<halo>` (percent) doses the glow: viewer.js glowOf().
 // (finish and/or colour; a bare node id = all its leaves.) Nothing is saved.
 //
 // What the finishes are FOR (PLAN_VIEW_SECTION §0, measured): three refracts
@@ -27,7 +28,7 @@
 //     group would light up every piece of the buffer. The proxy is its own
 //     object, so markGlow() puts only it on the glow layer.
 import * as THREE from 'three';
-import { makeMaterial as mkMat, markGlow, ghostEdges, baseColorOf, PALETTE } from '/static/viewer.js';
+import { makeMaterial as mkMat, markGlow, ghostEdges, baseColorOf, PALETTE, glowOf, glowFinish, GLOW_PRESETS } from '/static/viewer.js';
 // A look's material is marked: 👁 Vista's «Stile» restyles materials in place and
 // leaves these alone — the look of ONE piece wins over the style of the view.
 const makeMaterial = (c, f) => { const m = mkMat(c, f); m.userData.lookMat = true; return m; };
@@ -64,6 +65,14 @@ function origColor(k) {
   if (isPart(e.leaf)) { const m = o.material[e.leaf.part]; return baseColorOf(m); }
   const m = Array.isArray(o.material) ? o.material[0] : o.material;
   return baseColorOf(m);
+}
+// The glow levels a piece is drawn with now: its look's, else the frozen finish's.
+function levelsOf(k) {
+  const L = looks.get(k);
+  if (L && L.finish) return glowOf(L.finish);
+  const e = entry(k); if (!e || kindOf(k) !== 'mesh') return null;
+  const s = live.get(k), m = [].concat((s && s.orig) || e.leaf.obj.material)[isPart(e.leaf) ? e.leaf.part : 0];
+  return (!L && m && m.userData.glow) || null;
 }
 const hexOf = c => c == null ? null : '#' + new THREE.Color(c).getHexString();
 
@@ -297,6 +306,7 @@ export function parseLook(str) {        // pure: 'n3:glass,n7.2:emissive:#ffcc00
       const m = HEX.exec(t);
       if (m) L.color = '#' + m[1].toLowerCase();
       else if (OK_FINISH.has(t)) L.finish = t;
+      else if (glowOf(t)) { const g = glowOf(t); L.finish = glowFinish(g.light, g.halo); }
     }
     if (L.finish || L.color) out.push([k, L]);
   }
@@ -331,6 +341,9 @@ const CSS = `
 #lookpop .sw{width:24px;height:24px;border-radius:6px;border:2px solid transparent;cursor:pointer;flex:0 0 auto;}
 #lookpop .sw.on{border-color:#fff;}
 #lookpop input[type=color]{width:34px;height:28px;padding:0;border:1px solid var(--border,#1e2738);border-radius:6px;background:none;cursor:pointer;}
+#lookpop .lp-g{display:grid;grid-template-columns:auto 1fr 3.2em;gap:4px 8px;align-items:center;}
+#lookpop .lp-g input{width:100%;min-width:0;min-height:var(--tap,24px);accent-color:var(--accent,#e94560);}
+#lookpop .lp-g output{text-align:right;font-variant-numeric:tabular-nums;}
 #lookpop .lp-in{border-top:1px solid var(--border,#1e2738);padding-top:8px;}
 @media (pointer:coarse){ #lookpop .sw{width:32px;height:32px;} }
 @media (max-width:760px){ #lookpop{left:8px !important;right:8px;top:auto !important;bottom:12px;max-width:none;} }
@@ -381,12 +394,16 @@ function draw() {
   const f = finishOf(keys), c = colorOf(keys);
   const title = one ? (V.labelOf ? V.labelOf(one) : one)
     : `${V.leafIndex.get(keys[0]).node.title} · ${keys.length} pezzi`;
+  const lvs = keys.map(levelsOf), lv = lvs.every(Boolean) ? lvs[0] : null;
   const ins = inside && one && inside.key === one ? inside.mode : null;
   pop.innerHTML = `<div class="lp-h"><span class="nm" title="${keys.join(', ')}">🎨 ${esc(title)}</span>
       <button class="btn" data-x aria-label="Chiudi">✕</button></div>
     <div class="lp-l">Finitura — solo in questa vista, la generazione non cambia</div>
     <div class="lp-r">${FINISHES.map(([id, lb, ic]) =>
-      `<button class="btn${f === id ? ' on' : ''}" data-f="${id}" ${meshy ? '' : 'disabled'}>${ic} ${lb}</button>`).join('')}</div>
+      `<button class="btn${(id === 'emissive' ? lv : f === id) ? ' on' : ''}" data-f="${id}" ${meshy ? '' : 'disabled'}>${ic} ${lb}</button>`).join('')}</div>
+    ${lv ? `<div class="lp-g"><label for="lp-light">Luce</label><input type="range" id="lp-light" min="0" max="100" value="${lv.light}"><output>${lv.light}%</output>
+      <label for="lp-halo">Alone</label><input type="range" id="lp-halo" min="0" max="100" value="${lv.halo}"><output>${lv.halo}%</output></div>
+    <div class="lp-r">${GLOW_PRESETS.map(([l, h, n], i) => `<button class="btn${lv.light === l && lv.halo === h ? ' on' : ''}" data-g="${i}">${n}</button>`).join('')}</div>` : ''}
     <div class="lp-l">Colore</div>
     <div class="lp-r">${SWATCHES.map(s => `<span class="sw${c === s.toLowerCase() ? ' on' : ''}" data-c="${s}" style="background:${s}" role="button" aria-label="${s}"></span>`).join('')}
       <input type="color" data-pick value="${c || hexOf(origColor(keys[0])) || '#888888'}" aria-label="Altro colore"></div>
@@ -395,7 +412,18 @@ function draw() {
       <div class="lp-r"><button class="btn${ins === 'glass' ? ' on' : ''}" data-in="glass">🔎 tutti vetro</button>
       <button class="btn${ins === 'ghost' ? ' on' : ''}" data-in="ghost">👻 tutti fantasma</button></div></div>` : ''}`;
   pop.querySelector('[data-x]').onclick = closeMenu;
-  pop.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { set(keys, { finish: f === b.dataset.f ? null : b.dataset.f }); draw(); });
+  pop.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
+    const on = b.dataset.f === 'emissive' ? glowOf(f) : f === b.dataset.f;
+    set(keys, { finish: on ? null : b.dataset.f }); draw();
+  });
+  const gl = pop.querySelector('#lp-light'), gh = pop.querySelector('#lp-halo');
+  if (gl) for (const r of [gl, gh]) {        // no redraw while dragging: it would drop the thumb
+    r.oninput = () => { r.nextElementSibling.textContent = r.value + '%'; set(keys, { finish: glowFinish(+gl.value, +gh.value) }); };
+    r.onchange = () => draw();
+  }
+  pop.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
+    const [l, h] = GLOW_PRESETS[+b.dataset.g]; set(keys, { finish: glowFinish(l, h) }); draw();
+  });
   pop.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { set(keys, { color: c === b.dataset.c.toLowerCase() ? null : b.dataset.c }); draw(); });
   const pick = pop.querySelector('[data-pick]');
   pick.oninput = () => { set(keys, { color: pick.value }); };

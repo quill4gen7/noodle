@@ -570,7 +570,7 @@ body.touch-ui .toolbar [onclick="openPalette()"]::after{content:"☰ Comandi";fo
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';        // sub-shape picker modal
 import { TransformControls } from 'three/addons/controls/TransformControls.js'; // on-canvas gizmo
-import { CadViewer, PALETTE, nodeNum, meshFromData, setQuality, poseAnim, VISTA_VIEW } from '/static/viewer.js';   // shared main viewport
+import { CadViewer, PALETTE, glowOf, glowFinish, GLOW_PRESETS, nodeNum, meshFromData, setQuality, poseAnim, VISTA_VIEW } from '/static/viewer.js';   // shared main viewport
 import { plan as antPlan, modelFromGraph, loadManifold, manifoldFromMesh, evaluate as antEvaluate,
          upstreamSignature } from '/static/anticipate.js';   // boolean drag anticipation
 
@@ -3890,6 +3890,10 @@ async function editAppearance(node){
     (pieces ? `<div style="margin:10px 0 4px"><b>Pezzo</b></div>` +
               `<div id="__pc" class="chips"></div>` : '') +
     `<div style="margin:10px 0 4px"><b>Finish</b></div><div id="__fin" class="chips"></div>` +
+    `<div id="__glow" style="display:none"><div style="display:grid;grid-template-columns:auto 1fr 3.2em;gap:4px 10px;align-items:center;margin:4px 0 6px">` +
+    `<label for="__gl">Luce</label><input type="range" id="__gl" min="0" max="100"><output></output>` +
+    `<label for="__gh">Alone</label><input type="range" id="__gh" min="0" max="100"><output></output></div>` +
+    `<div id="__gp" class="chips"></div></div>` +
     `<div style="margin:14px 0 4px"><b>Colore</b></div><div id="__col" class="chips"></div>` +
     `<div class="chip-add"><input class="menu-search" id="__hex" placeholder="#44cc88"></div>` +
     `<label style="display:flex;align-items:center;gap:7px;margin-top:12px;cursor:pointer">` +
@@ -3899,6 +3903,12 @@ async function editAppearance(node){
 
   const finBar = m.ov.querySelector('#__fin'), colBar = m.ov.querySelector('#__col');
   const hex = m.ov.querySelector('#__hex'), wf = m.ov.querySelector('#__wf');
+
+  const glowBox = m.ov.querySelector('#__glow'), gpBar = m.ov.querySelector('#__gp');
+  const gl = m.ov.querySelector('#__gl'), gh = m.ov.querySelector('#__gh');
+  for (const r of [gl, gh]) r.addEventListener('input', () => {
+    st.finish = glowFinish(+gl.value, +gh.value); draw(); apply();
+  });
 
   const apply = () => {
     for (const t of targets){
@@ -3955,8 +3965,18 @@ async function editAppearance(node){
                            : 'i corpi prodotti da questo nodo';
     }
     for (const [v, label, hint] of FINISHES)
-      chip(finBar, label, st.finish === v, () => { st.finish = v; })
+      chip(finBar, label, v === 'emissive' ? !!glowOf(st.finish) : st.finish === v,
+           () => { if (v !== 'emissive' || !glowOf(st.finish)) st.finish = v; })
         .title = hint || '';
+    const lv = glowOf(st.finish);                 // the emissive's two levels
+    glowBox.style.display = lv ? '' : 'none';
+    if (lv){
+      gl.value = lv.light; gh.value = lv.halo; gpBar.innerHTML = '';
+      gl.nextElementSibling.textContent = lv.light + '%';
+      gh.nextElementSibling.textContent = lv.halo + '%';
+      for (const [l, h, name] of GLOW_PRESETS)
+        chip(gpBar, name, lv.light === l && lv.halo === h, () => { st.finish = glowFinish(l, h); });
+    }
     chip(colBar, 'Auto', st.color == null, () => { st.color = null; });
     chip(colBar, '🌈 Rainbow', st.color === 'rainbow', () => { st.color = 'rainbow'; })
       .title = 'una tinta per pezzo';

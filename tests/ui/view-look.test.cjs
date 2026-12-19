@@ -11,6 +11,9 @@ const src = fs.readFileSync(path.join(__dirname, '../../webui/view-look.js'), 'u
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
 const c = {};
 vm.createContext(c);
+const viewer = fs.readFileSync(path.join(__dirname, '../../webui/viewer.js'), 'utf8');
+const a0 = viewer.indexOf('const EMISSIVE'), a1 = viewer.indexOf('const GLOW_RADIUS');
+vm.runInContext(viewer.slice(a0, a1).replace(/export /g, ''), c);
 vm.runInContext(cut('const OK_FINISH', '\n\nlet V') + '\n' +
   cut('export function parseLook', '\nexport function fromHash').replace('export ', ''), c);
 
@@ -29,4 +32,8 @@ test('a colour without # is accepted, garbage is dropped, not thrown', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(c.parseLook('n1:plasma,n2,,:glass,n3:#12'))), []);
   assert.deepEqual(JSON.parse(JSON.stringify(c.parseLook(''))), []);
   assert.deepEqual(JSON.parse(JSON.stringify(c.parseLook(null))), []);
+});
+test('emissive levels ride the same token', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(c.parseLook('n1:emissive-100-15:#ffcc00,n2:emissive-100-100'))), [
+    ['n1', { finish: 'emissive-100-15', color: '#ffcc00' }], ['n2', { finish: 'emissive' }]]);
 });

@@ -79,6 +79,9 @@ More detail on demand — `cad_help(topic=...)` / `GET /api/agent/help?topic=...
    colour) — to show what is INSIDE a part, put the envelope in `ghost` (or
    `glass`) and leave the inner piece opaque or `emissive`. Never glass inside
    glass, nor a ghost inside glass: neither shows. Combine with `&`.
+   To HIGHLIGHT a piece use `emissive-100-25` (light % of the piece, halo %
+   around it): bare `emissive` = 100-100, whose halo veils the neighbours.
+   The same string is a node's `finish` (`cad_set_node`).
    `cad_snapshot(..., vista="clean,light,none")` (or `#vista=` by hand) opens
    it in that 👁 Vista — style/background/floor tokens as in topic
    `screenshots`; the user can switch it back, and the gen is not changed.

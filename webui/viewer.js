@@ -106,12 +106,34 @@ export function setQuality(on) { HQ = !!on; }
 // The layer the glow pass renders alone. An emitter is on 0 AND here, so it
 // still draws normally in the main pass; everything else stays on 0 only.
 export const GLOW_LAYER = 1;
+// The emissive finish carries its two levels IN the string, so they travel
+// wherever a finish does (graph.json, the API, the merge, a /view link) with no
+// field of their own: `emissive-<light>-<halo>`, percent, 0-100.
+//   light = how much the piece itself shines; halo = how much spills around it.
+// Bare `emissive` is 100/100, the look it always had. The halo is what veils the
+// neighbours: `emissive-100-25` marks a piece and leaves them readable.
+const EMISSIVE = /^emissive(?:-(\d{1,3})(?:-(\d{1,3}))?)?$/;
+export const GLOW_PRESETS = [[100, 25, 'Evidenzia'], [100, 60, 'Medio'], [100, 100, 'Pieno']];
+export function glowOf(finish) {          // → {light, halo} or null when not emissive
+  const m = EMISSIVE.exec(finish || '');
+  if (!m) return null;
+  const pc = v => v === undefined ? 100 : Math.min(100, +v);
+  return { light: pc(m[1]), halo: pc(m[2]) };
+}
+export function glowFinish(light, halo) {
+  const pc = v => Math.max(0, Math.min(100, Math.round(v)));
+  const l = pc(light), h = pc(halo);
+  return l === 100 && h === 100 ? 'emissive' : `emissive-${l}-${h}`;
+}
+const GLOW_RADIUS = 0.8;                  // the blur of a full halo
+const haloOf = m => !m || !m.emissive ? 0
+  : m.userData.halo !== undefined ? m.userData.halo
+  : m.emissiveIntensity > 0 && m.emissive.getHex() !== 0 ? 1 : 0;
 export function markGlow(obj) {
   obj.traverse(o => {
     const m = o.material;
     if (!m) return;
-    const emits = (Array.isArray(m) ? m : [m]).some(
-      x => x && x.emissive && x.emissiveIntensity > 0 && x.emissive.getHex() !== 0);
+    const emits = (Array.isArray(m) ? m : [m]).some(x => haloOf(x) > 0);
     if (emits) o.layers.enable(GLOW_LAYER);
     else o.layers.disable(GLOW_LAYER);
   });
@@ -125,12 +147,18 @@ export function makeMaterial(color, finish) {
       : new THREE.MeshStandardMaterial({ ...base, roughness: .2, metalness: 0,
           transparent: true, opacity: .35, depthWrite: false });
   }
-  if (finish === 'emissive') {
+  const lv = glowOf(finish);
+  if (lv) {
     // Below 1 on purpose. Pushed past it, ACES desaturates the highlight and the
     // body goes flat WHITE — you lose the colour of the thing that is glowing.
     // The halo is what says "source"; the core only has to stay saturated.
-    return new THREE.MeshStandardMaterial({ ...base, emissive: color,
-      emissiveIntensity: .9, roughness: .5, metalness: 0 });
+    const m = new THREE.MeshStandardMaterial({ ...base, emissive: color,
+      emissiveIntensity: .9 * lv.light / 100, roughness: .5, metalness: 0 });
+    m.userData.glow = lv;                 // what the 🎨 sliders start from
+    // what the glow pass reads; a «Stile» zeroes it. The glow is added in LINEAR
+    // light, where 15% still looks like 43%: the power makes the slider read true.
+    m.userData.halo = (lv.halo / 100) ** 2.2;
+    return m;
   }
   if (finish === 'metal')
     return new THREE.MeshStandardMaterial({ ...base, roughness: .22, metalness: 1 });
@@ -320,7 +348,7 @@ export function styleMaterial(m, style, edges) {
   const ud = m.userData;
   if (!ud.styleBase) {
     if (style === 'real' && !edges) return;          // never touched: nothing to put back
-    const b = { color: m.color ? m.color.toArray() : null, ghost: !!ud.ghost };
+    const b = { color: m.color ? m.color.toArray() : null, ghost: !!ud.ghost, halo: ud.halo };
     for (const k of STYLE_PROPS) if (m[k] !== undefined) b[k] = m[k];
     ud.styleBase = b;
   }
@@ -328,12 +356,14 @@ export function styleMaterial(m, style, edges) {
   for (const k of STYLE_PROPS) if (b[k] !== undefined) m[k] = b[k];
   if (b.color && m.color) m.color.fromArray(b.color);
   ud.ghost = b.ghost;
+  if (b.halo !== undefined) ud.halo = b.halo;
   // faces pushed back so the edges on them win the depth test: 1/1 lost every
   // edge of the 550 mm Lack table (near is 0.1 mm, depth is coarse out there)
   if (edges) { m.polygonOffset = true; m.polygonOffsetFactor = 2; m.polygonOffsetUnits = 4; }
   if (style !== 'real') {                            // every other style: no glass, no glow
     if (m.transmission !== undefined) m.transmission = 0;
     if (m.emissiveIntensity !== undefined) m.emissiveIntensity = 0;
+    if (ud.halo !== undefined) ud.halo = 0;
     m.wireframe = false; m.transparent = false; m.opacity = 1; m.depthWrite = true; ud.ghost = false;
     if (m.metalness !== undefined) m.metalness = 0;
   }
@@ -761,7 +791,7 @@ export class CadViewer {
     // once. Half res is visually identical here and ~4x cheaper.
     this._bloom = new UnrealBloomPass(
       new THREE.Vector2((c.clientWidth || 2) / 2, (c.clientHeight || 2) / 2),
-      1.6, 0.8, 0.0);                       // strength, radius, threshold
+      1.6, GLOW_RADIUS, 0.0);                       // strength, radius, threshold
     this._glowComposer.addPass(this._bloom);
     this._glowComposer.setSize((c.clientWidth || 2) / 2, (c.clientHeight || 2) / 2);
     this._bloomOn = false;
@@ -861,7 +891,9 @@ export class CadViewer {
       this.camera.layers.set(GLOW_LAYER);
       this.scene.background = null;              // or the clear colour blooms too
       this._glowPass.camera = this.camera;       // the viewport swaps persp/ortho
+      const put = this._dimEmitters();
       this._glowComposer.render();
+      put();
       this.camera.layers.mask = mask;
       this.scene.background = bg;
     }
@@ -872,6 +904,28 @@ export class CadViewer {
     // pass 2 — add the blur back over the finished frame, glass included.
     if (glow) this.renderer.render(this._glowQuadScene, this._glowQuadCam);
     if (withHelper) this.viewHelper.render(this.renderer);
+  }
+
+  // Each emitter enters the glow pass scaled by its own halo: the blend factor
+  // multiplies the finished pixel, so no shader changes and 100% is exactly the
+  // undimmed pass. The radius is one for the whole view (it is a screen blur) and
+  // follows the strongest halo: a faint one stays close to its piece instead of
+  // hazing the frame. Returns the function that puts the materials back.
+  _dimEmitters() {
+    const was = []; let top = 0;
+    this.previewGroup.traverse(o => {
+      if (!o.material || !o.layers.isEnabled(GLOW_LAYER)) return;
+      for (const m of [].concat(o.material)) {
+        const h = haloOf(m);
+        if (o.visible && m.visible) top = Math.max(top, h);
+        if (h >= 1) continue;
+        was.push([m, m.blending, m.blendSrc, m.blendDst, m.blendAlpha]);
+        m.blending = THREE.CustomBlending;
+        m.blendSrc = THREE.ConstantAlphaFactor; m.blendDst = THREE.ZeroFactor; m.blendAlpha = h;
+      }
+    });
+    this._bloom.radius = GLOW_RADIUS * top;
+    return () => { for (const [m, b, s, d, a] of was) { m.blending = b; m.blendSrc = s; m.blendDst = d; m.blendAlpha = a; } };
   }
 
   // ── thumbnail: read the viewport back as a JPEG data URL ────────────────
@@ -1712,12 +1766,13 @@ export class CadViewer {
     for (const id of order) {
       const color = colorOf ? colorOf(id, order) : PALETTE[order.indexOf(id) % PALETTE.length];
       const finish = finishOf ? finishOf(id) : null;
-      if (finish === 'emissive') glowing = true;
+      const shines = f => { const g = glowOf(f); return !!g && g.halo > 0; };
+      if (shines(finish)) glowing = true;
       // A Scene body may name its own owner node (a Drop container), whose finish
       // is resolved separately — so the glow layer has to look there too, or an
       // emissive bowl would light nothing.
       for (const b of (previews[id].bodies || []))
-        if (b.owner && finishOf && finishOf(b.owner) === 'emissive') glowing = true;
+        if (b.owner && finishOf && shines(finishOf(b.owner))) glowing = true;
       const p = previews[id], old = previous.get(id);
       const opts = {wireframe: wireOf ? wireOf(id) : false, finish, colorOf, finishOf, order};
       const reusable = old && (old.data === p || (p.cache_key && old.key === p.cache_key)) &&
